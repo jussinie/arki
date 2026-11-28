@@ -37,7 +37,7 @@
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.2.0",
     "@types/node": "^22.13.4",
-    "@types/react": "^19.0.10",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^6.3.0",
     "dependency-cruiser": "^18.8.0",
