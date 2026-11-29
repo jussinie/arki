@@ -11,45 +11,93 @@ const auth = vi.hoisted(() => ({
 
 const db = vi.hoisted(() => {
   const rows: Array<{ id: string; amount_ml: number; local_date: string }> = [];
+  const goalRows: Array<{
+    user_id: string;
+    local_date: string;
+    goal_ml: number;
+    single_day: boolean;
+  }> = [];
 
-  const from = vi.fn((_table: string) => ({
-    select: () => ({
-      maybeSingle: async () => ({ data: null, error: null }),
-      eq: (column: 'local_date' | 'id', value: string) => {
-        const filtered = rows.filter((row) => row[column] === value);
-        return {
-          order: async () => ({ data: [...filtered], error: null }),
-          single: async () => ({
-            data: filtered[0] ?? null,
-            error: filtered[0] ? null : new Error('Row not found'),
-          }),
-        };
-      },
-    }),
-    upsert: (
-      payload: { id: string; amount_ml: number; local_date: string },
-      options?: { ignoreDuplicates?: boolean }
-    ) => ({
-      select: () => ({
-        maybeSingle: async () => {
-          const existing = rows.find((row) => row.id === payload.id);
-          if (existing) {
-            return options?.ignoreDuplicates
-              ? { data: null, error: null }
-              : { data: existing, error: null };
+  const from = vi.fn((table: string) => {
+    if (table === 'water_goals') {
+      return {
+        select: (columns: string) => {
+          if (columns !== 'local_date, goal_ml, single_day') {
+            throw new Error(`Unexpected columns ${columns}`);
           }
-          const stored = { ...payload };
-          rows.push(stored);
-          return { data: stored, error: null };
+          return {
+            order: async () => ({
+              data: [...goalRows].sort((a, b) =>
+                a.local_date.localeCompare(b.local_date)
+              ),
+              error: null,
+            }),
+          };
+        },
+        upsert: (
+          payload: {
+            user_id: string;
+            local_date: string;
+            goal_ml: number;
+            single_day: boolean;
+          },
+          _options?: { onConflict?: string }
+        ) => ({
+          select: () => ({
+            single: async () => ({ data: { ...payload }, error: null }),
+          }),
+        }),
+      };
+    }
+
+    return {
+      select: () => ({
+        maybeSingle: async () => ({ data: null, error: null }),
+        eq: (column: 'local_date' | 'id', value: string) => {
+          const filtered = rows.filter((row) => row[column] === value);
+          return {
+            order: async () => ({ data: [...filtered], error: null }),
+            single: async () => ({
+              data: filtered[0] ?? null,
+              error: filtered[0] ? null : new Error('Row not found'),
+            }),
+          };
         },
       }),
-    }),
-  }));
+      upsert: (
+        payload: { id: string; amount_ml: number; local_date: string },
+        options?: { ignoreDuplicates?: boolean }
+      ) => ({
+        select: () => ({
+          maybeSingle: async () => {
+            const existing = rows.find((row) => row.id === payload.id);
+            if (existing) {
+              return options?.ignoreDuplicates
+                ? { data: null, error: null }
+                : { data: existing, error: null };
+            }
+            const stored = { ...payload };
+            rows.push(stored);
+            return { data: stored, error: null };
+          },
+        }),
+      }),
+    };
+  });
 
   return {
     from,
+    seedGoal(localDate: string, goalMl = 2000) {
+      goalRows.push({
+        user_id: 'synthetic-user',
+        local_date: localDate,
+        goal_ml: goalMl,
+        single_day: false,
+      });
+    },
     reset() {
       rows.length = 0;
+      goalRows.length = 0;
       from.mockClear();
     },
   };
@@ -111,20 +159,18 @@ describe('App', () => {
       data: { session: { user } },
       error: null,
     });
+    // ARK-49 removed the implicit default goal, so the orb needs a stored one.
+    db.seedGoal('2026-11-01');
     render(<App localDate="2026-11-20" />);
 
     expect(
       await screen.findByRole('heading', { name: 'Today' })
     ).toBeInTheDocument();
-    expect(
-      await screen.findByText('2026-11-20', { exact: true })
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByText('0 ml', { exact: true })
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Choose date')).toHaveValue('2026-11-20');
+    expect(await screen.findByText('0 L', { exact: true })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^2 dl$/ }));
     expect(
-      await screen.findByText('200 ml', { exact: true })
+      await screen.findByText('0.2 L', { exact: true })
     ).toBeInTheDocument();
   });
 
@@ -388,35 +434,36 @@ describe('day navigation', () => {
   });
 
   it('loads and adds water for the picked day without changing today', async () => {
+    // ARK-49 removed the implicit default goal, so the orb needs a stored one
+    // covering both the picked day and today.
+    db.seedGoal('2026-11-01');
     render(<App localDate="2026-11-20" />);
-    await screen.findByText('0 ml', { exact: true });
+    await screen.findByText('0 L', { exact: true });
     fireEvent.click(screen.getByRole('button', { name: /^2 dl$/ }));
-    await screen.findByText('200 ml', { exact: true });
+    await screen.findByText('0.2 L', { exact: true });
 
     fireEvent.change(screen.getByLabelText('Choose date'), {
       target: { value: '2026-11-15' },
     });
     expect(screen.getByLabelText('Choose date')).toHaveValue('2026-11-15');
-    expect(
-      await screen.findByText('0 ml', { exact: true })
-    ).toBeInTheDocument();
-    expect(screen.getByText("Day's water total")).toBeInTheDocument();
+    expect(await screen.findByText('0 L', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("Day's water total")).not.toBeInTheDocument();
     expect(screen.queryByText("Today's water total")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /^3 dl$/ }));
     expect(
-      await screen.findByText('300 ml', { exact: true })
+      await screen.findByText('0.3 L', { exact: true })
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
     expect(
-      await screen.findByText('200 ml', { exact: true })
+      await screen.findByText('0.2 L', { exact: true })
     ).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Choose date'), {
       target: { value: '2026-11-15' },
     });
     expect(
-      await screen.findByText('300 ml', { exact: true })
+      await screen.findByText('0.3 L', { exact: true })
     ).toBeInTheDocument();
   });
 
@@ -431,9 +478,7 @@ describe('day navigation', () => {
       expect(
         screen.getByRole('heading', { level: 2, name: 'Today' })
       ).toBeInTheDocument();
-      expect(
-        screen.getByText('2026-11-20', { exact: true })
-      ).toBeInTheDocument();
+      expect(screen.getByLabelText('Choose date')).toHaveValue('2026-11-20');
     }
   });
 
@@ -538,14 +583,21 @@ describe('app navigation', () => {
     expect(window.location.pathname).toBe('/');
   });
 
-  it('renders the Settings stub page from the /settings path', async () => {
+  it('renders the Settings page with the water goal editor from the /settings path', async () => {
     window.history.replaceState(null, '', '/settings');
     render(<App localDate="2026-11-20" />);
 
     expect(
       await screen.findByRole('heading', { name: 'Settings' })
     ).toBeInTheDocument();
-    expect(screen.getByText('Work in progress')).toBeInTheDocument();
+    expect(screen.queryByText('Work in progress')).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('Goal date')).toHaveValue('2026-11-20');
+    expect(
+      await screen.findByLabelText('Daily water goal (L)')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Save goal' })
+    ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
       'aria-current',
       'page'
@@ -646,11 +698,166 @@ describe('app navigation', () => {
     });
     fireEvent.submit(screen.getByRole('form', { name: 'Sign in' }));
 
+    // A successful sign-in persists the session, and the Settings page adds a
+    // session observer whose stale refetch must see it, like real Supabase.
+    auth.getSession.mockResolvedValue({
+      data: { session: { user } },
+      error: null,
+    });
+
     expect(
       await screen.findByRole('heading', { name: 'Settings' })
     ).toBeInTheDocument();
-    expect(screen.getByText('Work in progress')).toBeInTheDocument();
+    expect(
+      await screen.findByLabelText('Daily water goal (L)')
+    ).toBeInTheDocument();
     expect(window.location.pathname).toBe('/settings');
+  });
+
+  it('sends an already signed-in user from a Food redirect to the Food stub', async () => {
+    window.history.replaceState(null, '', '/sign-in?redirect=%2Ffood');
+    render(<App localDate="2026-11-20" />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Food' })
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/food');
+    expect(window.location.search).toBe('');
+    expect(screen.getByRole('link', { name: 'Food' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+  });
+
+  it('sends an already signed-in user from a Settings redirect to the Settings stub', async () => {
+    window.history.replaceState(null, '', '/sign-in?redirect=%2Fsettings');
+    render(<App localDate="2026-11-20" />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Settings' })
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/settings');
+    expect(window.location.search).toBe('');
+  });
+
+  it('keeps the Food return path when sign-in fails so a retry can return to /food', async () => {
+    window.history.replaceState(null, '', '/food');
+    auth.getSession.mockResolvedValue({
+      data: { session: null },
+      error: null,
+    });
+    auth.signInWithPassword
+      .mockResolvedValueOnce({
+        data: { user: null },
+        error: new Error('Invalid login credentials'),
+      })
+      .mockResolvedValueOnce({ data: { user }, error: null });
+    render(<App localDate="2026-11-20" />);
+
+    await screen.findByRole('heading', { level: 2, name: 'Sign in' });
+    expect(window.location.search).toBe('?redirect=%2Ffood');
+
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: user.email },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'wrong-password' },
+    });
+    fireEvent.submit(screen.getByRole('form', { name: 'Sign in' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+    });
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Sign in' })
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/sign-in');
+    expect(window.location.search).toBe('?redirect=%2Ffood');
+    expect(
+      screen.queryByRole('heading', { name: 'Food' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Today' })
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'synthetic-password' },
+    });
+    fireEvent.submit(screen.getByRole('form', { name: 'Sign in' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'Food' })
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/food');
+    expect(window.location.search).toBe('');
+  });
+
+  it('does not treat lookalike paths as the Food or Settings tabs', async () => {
+    for (const path of ['/foodie', '/FOOD', '/food-log', '/settingsx']) {
+      window.history.replaceState(null, '', path);
+      const { unmount } = render(<App localDate="2026-11-20" />);
+
+      expect(
+        await screen.findByRole('heading', { name: 'Today' })
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('heading', { name: 'Food' })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('heading', { name: 'Settings' })
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Water' })).toHaveAttribute(
+        'aria-current',
+        'page'
+      );
+      unmount();
+    }
+  });
+
+  it('renders the Food stub for nested /food paths without day navigation', async () => {
+    window.history.replaceState(null, '', '/food/log');
+    render(<App localDate="2026-11-20" />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Food' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('Work in progress')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Food' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+    expect(screen.queryByLabelText('Choose date')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Today' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('signs out from the Settings tab to a clean /sign-in without a tab redirect', async () => {
+    window.history.replaceState(null, '', '/settings');
+    let signedIn = true;
+    auth.getSession.mockImplementation(async () => ({
+      data: { session: signedIn ? { user } : null },
+      error: null,
+    }));
+    auth.signOut.mockImplementation(async () => {
+      signedIn = false;
+      return { error: null };
+    });
+    render(<App localDate="2026-11-20" />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Settings' })
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Sign in' })
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/sign-in');
+    expect(window.location.search).toBe('');
+    expect(
+      screen.queryByRole('navigation', { name: 'Primary' })
+    ).not.toBeInTheDocument();
   });
 
   it('keeps app identity and sign-out on the Food and Settings stubs', async () => {
