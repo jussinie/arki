@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 import { App } from './App';
@@ -122,6 +128,11 @@ describe('App', () => {
     expect(
       await screen.findByText('0.2 L', { exact: true })
     ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('list', { name: 'Water entries' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
+    ).toEqual(['200 ml']);
   });
 
   it('restores Today from an existing session', async () => {
@@ -388,12 +399,23 @@ describe('day navigation', () => {
     await screen.findByText('0 L', { exact: true });
     fireEvent.click(screen.getByRole('button', { name: /^2 dl$/ }));
     await screen.findByText('0.2 L', { exact: true });
+    expect(
+      within(screen.getByRole('list', { name: 'Water entries' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
+    ).toEqual(['200 ml']);
 
     fireEvent.change(screen.getByLabelText('Choose date'), {
       target: { value: '2026-11-15' },
     });
     expect(screen.getByLabelText('Choose date')).toHaveValue('2026-11-15');
     expect(await screen.findByText('0 L', { exact: true })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('list', { name: 'Water entries' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('200 ml', { exact: true })
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("Day's water total")).not.toBeInTheDocument();
     expect(screen.queryByText("Today's water total")).not.toBeInTheDocument();
 
@@ -401,17 +423,38 @@ describe('day navigation', () => {
     expect(
       await screen.findByText('0.3 L', { exact: true })
     ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('list', { name: 'Water entries' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
+    ).toEqual(['300 ml']);
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
     expect(
       await screen.findByText('0.2 L', { exact: true })
     ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('list', { name: 'Water entries' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
+    ).toEqual(['200 ml']);
+    expect(
+      screen.queryByText('300 ml', { exact: true })
+    ).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Choose date'), {
       target: { value: '2026-11-15' },
     });
     expect(
       await screen.findByText('0.3 L', { exact: true })
     ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('list', { name: 'Water entries' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
+    ).toEqual(['300 ml']);
+    expect(
+      screen.queryByText('200 ml', { exact: true })
+    ).not.toBeInTheDocument();
   });
 
   it('keeps the selected day when the calendar is cleared or receives an invalid date', async () => {

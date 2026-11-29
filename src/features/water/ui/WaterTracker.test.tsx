@@ -252,6 +252,11 @@ describe('WaterTracker', () => {
     ).toBeInTheDocument();
     expect(orb).toHaveAttribute('aria-valuetext', '200 ml of 2 L');
     expect(screen.queryByText('0 L', { exact: true })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole('list', { name: 'Water entries' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
+    ).toEqual(['200 ml']);
     expect(queryClient.getQueryData(['water-entries', '2026-11-20'])).toEqual([
       { id: 'op-click', amountMl: 200, localDate: '2026-11-20' },
     ]);
@@ -292,6 +297,11 @@ describe('WaterTracker', () => {
     expect(await screen.findByText('1 L', { exact: true })).toBeInTheDocument();
 
     expect(createOpId).toHaveBeenCalledTimes(4);
+    expect(
+      within(screen.getByRole('list', { name: 'Water entries' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
+    ).toEqual(['100 ml', '200 ml', '300 ml', '400 ml']);
     expect(queryClient.getQueryData(['water-entries', '2026-11-20'])).toEqual([
       { id: 'op-dl-1', amountMl: 100, localDate: '2026-11-20' },
       { id: 'op-dl-2', amountMl: 200, localDate: '2026-11-20' },
