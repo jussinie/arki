@@ -120,4 +120,17 @@ describe('WaterTracker add action', () => {
       ).toHaveAttribute('type', 'button');
     }
   });
+
+  it('sends the open local_date when adding water on a past day', () => {
+    const createOpId = vi.fn(() => 'op-past-day');
+    render(<WaterTracker localDate="2026-11-15" createOpId={createOpId} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /^2 dl$/ }));
+
+    expect(addWater.mutate).toHaveBeenCalledExactlyOnceWith({
+      id: 'op-past-day',
+      amountMl: 200,
+      localDate: '2026-11-15',
+    });
+  });
 });

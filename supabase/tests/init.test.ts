@@ -490,6 +490,26 @@ describe('water_entries table, RLS, and idempotency (ARK-9)', () => {
     }
   });
 
+  it('rejects addWaterEntry outside 1..5000 ml and lists nothing on an unused day', async () => {
+    const unusedDay = '2026-01-02';
+    await expect(listWaterEntries(unusedDay, userAClient)).resolves.toEqual([]);
+
+    await expect(
+      addWaterEntry(
+        { id: crypto.randomUUID(), amountMl: 0, localDate: unusedDay },
+        userAClient
+      )
+    ).rejects.toMatchObject({ message: expect.any(String) });
+    await expect(
+      addWaterEntry(
+        { id: crypto.randomUUID(), amountMl: 5001, localDate: unusedDay },
+        userAClient
+      )
+    ).rejects.toMatchObject({ message: expect.any(String) });
+
+    await expect(listWaterEntries(unusedDay, userAClient)).resolves.toEqual([]);
+  });
+
   it('lists 200 ml and 500 ml for a local_date when logged_at falls on other UTC days', async () => {
     const earlyId = crypto.randomUUID();
     const lateId = crypto.randomUUID();
