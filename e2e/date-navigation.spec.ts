@@ -39,6 +39,20 @@ for (const phone of [false, true]) {
         const requestedDays: string[] = [];
         // Only the external water-read boundary is substituted. Distinct synthetic
         // totals prove the actual feature hook requests and renders each local_date.
+        // ARK-49 removed the implicit default goal, so the orb readout needs a
+        // stubbed stored goal as well.
+        await page.route('**/rest/v1/water_goals?*', async (route) => {
+          expect(route.request().method()).toBe('GET');
+          await route.fulfill({
+            json: [
+              {
+                local_date: '2026-11-01',
+                goal_ml: 2000,
+                single_day: false,
+              },
+            ],
+          });
+        });
         await page.route('**/rest/v1/water_entries?*', async (route) => {
           expect(route.request().method()).toBe('GET');
           const dateFilter = new URL(route.request().url()).searchParams.get(

@@ -87,6 +87,14 @@ const db = vi.hoisted(() => {
 
   return {
     from,
+    seedGoal(localDate: string, goalMl = 2000) {
+      goalRows.push({
+        user_id: 'synthetic-user',
+        local_date: localDate,
+        goal_ml: goalMl,
+        single_day: false,
+      });
+    },
     reset() {
       rows.length = 0;
       goalRows.length = 0;
@@ -151,6 +159,8 @@ describe('App', () => {
       data: { session: { user } },
       error: null,
     });
+    // ARK-49 removed the implicit default goal, so the orb needs a stored one.
+    db.seedGoal('2026-11-01');
     render(<App localDate="2026-11-20" />);
 
     expect(
@@ -424,6 +434,9 @@ describe('day navigation', () => {
   });
 
   it('loads and adds water for the picked day without changing today', async () => {
+    // ARK-49 removed the implicit default goal, so the orb needs a stored one
+    // covering both the picked day and today.
+    db.seedGoal('2026-11-01');
     render(<App localDate="2026-11-20" />);
     await screen.findByText('0 L', { exact: true });
     fireEvent.click(screen.getByRole('button', { name: /^2 dl$/ }));

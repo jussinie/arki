@@ -89,7 +89,9 @@ export function WaterTracker({
     );
   } else if (resolvedGoalMl === null) {
     goalSection = (
-      <p className="water__goal-empty">No water goal set. Set one in Settings.</p>
+      <p className="water__goal-empty">
+        No water goal set. Set one in Settings.
+      </p>
     );
   } else {
     goalSection = (

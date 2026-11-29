@@ -255,7 +255,9 @@ describe('WaterTracker', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("Day's water total")).not.toBeInTheDocument();
     expect(screen.queryByText('0 ml', { exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Daily water goal (L)')).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText('Daily water goal (L)')
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Save goal' })
     ).not.toBeInTheDocument();

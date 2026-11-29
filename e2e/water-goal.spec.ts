@@ -146,9 +146,9 @@ test.describe('Water goal in Settings', () => {
       0
     );
     await expect(page.getByLabel('Daily water goal (L)')).toHaveCount(0);
-    await expect(
-      page.getByRole('list', { name: 'Water entries' })
-    ).toHaveCount(0);
+    await expect(page.getByRole('list', { name: 'Water entries' })).toHaveCount(
+      0
+    );
   });
 
   test('a goal set for today in Settings applies from today onward', async ({
