@@ -19,99 +19,148 @@ type StoredRow = {
   logged_at: string;
 };
 
+type GoalRow = {
+  user_id: string;
+  local_date: string;
+  goal_ml: number;
+  single_day: boolean;
+};
+
 const db = vi.hoisted(() => {
   const rows: StoredRow[] = [];
+  const goals: GoalRow[] = [];
   let nextSeq = 0;
   let selectError: Error | null = null;
   let upsertError: Error | null = null;
 
-  const from = vi.fn((_table: string) => ({
-    select: (_columns?: string) => ({
-      maybeSingle: async () => ({ data: null, error: null }),
-      eq: (column: 'local_date' | 'id', value: string) => {
-        const filtered = rows.filter((row) => row[column] === value);
-        return {
-          order: async () => {
-            if (selectError) {
-              return { data: null, error: selectError };
-            }
-            const sorted = [...filtered].sort((a, b) =>
-              a.logged_at.localeCompare(b.logged_at)
-            );
-            return {
-              data: sorted.map(({ id, amount_ml, local_date }) => ({
-                id,
-                amount_ml,
-                local_date,
-              })),
-              error: null,
-            };
-          },
-          single: async () => {
-            const found = filtered[0];
-            if (!found) {
+  const from = vi.fn((table: string) => {
+    if (table === 'water_goals') {
+      return {
+        select: (columns: string) => {
+          if (columns !== 'local_date, goal_ml, single_day') {
+            throw new Error(`Unexpected columns ${columns}`);
+          }
+          return {
+            order: async (
+              column: string,
+              options?: { ascending?: boolean }
+            ) => {
+              if (column !== 'local_date' || options?.ascending !== true) {
+                throw new Error('Goal rows are read ordered by local_date asc');
+              }
+              const sorted = [...goals]
+                .sort((a, b) => a.local_date.localeCompare(b.local_date))
+                .map(({ local_date, goal_ml, single_day }) => ({
+                  local_date,
+                  goal_ml,
+                  single_day,
+                }));
+              return { data: sorted, error: null };
+            },
+          };
+        },
+        upsert: () => {
+          throw new Error('The Water page never writes the water goal');
+        },
+      };
+    }
+
+    return {
+      select: (_columns?: string) => ({
+        maybeSingle: async () => ({ data: null, error: null }),
+        eq: (column: 'local_date' | 'id', value: string) => {
+          const filtered = rows.filter((row) => row[column] === value);
+          return {
+            order: async () => {
+              if (selectError) {
+                return { data: null, error: selectError };
+              }
+              const sorted = [...filtered].sort((a, b) =>
+                a.logged_at.localeCompare(b.logged_at)
+              );
               return {
-                data: null,
-                error: new Error(`Row not found for ${column}=${value}`),
+                data: sorted.map(({ id, amount_ml, local_date }) => ({
+                  id,
+                  amount_ml,
+                  local_date,
+                })),
+                error: null,
               };
+            },
+            single: async () => {
+              const found = filtered[0];
+              if (!found) {
+                return {
+                  data: null,
+                  error: new Error(`Row not found for ${column}=${value}`),
+                };
+              }
+              return {
+                data: {
+                  id: found.id,
+                  amount_ml: found.amount_ml,
+                  local_date: found.local_date,
+                },
+                error: null,
+              };
+            },
+          };
+        },
+      }),
+      upsert: (
+        payload: { id: string; amount_ml: number; local_date: string },
+        options?: { ignoreDuplicates?: boolean }
+      ) => ({
+        select: () => ({
+          maybeSingle: async () => {
+            if (upsertError) {
+              return { data: null, error: upsertError };
             }
+            const existing = rows.find((row) => row.id === payload.id);
+            if (existing) {
+              return options?.ignoreDuplicates
+                ? { data: null, error: null }
+                : {
+                    data: {
+                      id: existing.id,
+                      amount_ml: existing.amount_ml,
+                      local_date: existing.local_date,
+                    },
+                    error: null,
+                  };
+            }
+            nextSeq += 1;
+            const stored: StoredRow = {
+              ...payload,
+              logged_at: String(nextSeq).padStart(8, '0'),
+            };
+            rows.push(stored);
             return {
               data: {
-                id: found.id,
-                amount_ml: found.amount_ml,
-                local_date: found.local_date,
+                id: stored.id,
+                amount_ml: stored.amount_ml,
+                local_date: stored.local_date,
               },
               error: null,
             };
           },
-        };
-      },
-    }),
-    upsert: (
-      payload: { id: string; amount_ml: number; local_date: string },
-      options?: { ignoreDuplicates?: boolean }
-    ) => ({
-      select: () => ({
-        maybeSingle: async () => {
-          if (upsertError) {
-            return { data: null, error: upsertError };
-          }
-          const existing = rows.find((row) => row.id === payload.id);
-          if (existing) {
-            return options?.ignoreDuplicates
-              ? { data: null, error: null }
-              : {
-                  data: {
-                    id: existing.id,
-                    amount_ml: existing.amount_ml,
-                    local_date: existing.local_date,
-                  },
-                  error: null,
-                };
-          }
-          nextSeq += 1;
-          const stored: StoredRow = {
-            ...payload,
-            logged_at: String(nextSeq).padStart(8, '0'),
-          };
-          rows.push(stored);
-          return {
-            data: {
-              id: stored.id,
-              amount_ml: stored.amount_ml,
-              local_date: stored.local_date,
-            },
-            error: null,
-          };
-        },
+        }),
       }),
-    }),
-  }));
+    };
+  });
 
   return {
     from,
     seed(nextRows: StoredRow[]) {
       rows.push(...nextRows);
+    },
+    seedGoal(localDate: string, goalMl: number, singleDay: boolean) {
+      goals.push({
+        user_id: 'synthetic-user',
+        local_date: localDate,
+        goal_ml: goalMl,
+        single_day: singleDay,
+      });
     },
     setSelectError(error: Error | null) {
       selectError = error;
@@ -121,6 +170,7 @@ const db = vi.hoisted(() => {
     },
     reset() {
       rows.length = 0;
+      goals.length = 0;
       nextSeq = 0;
       selectError = null;
       upsertError = null;
@@ -177,6 +227,9 @@ function renderTracker(createOpId?: () => string) {
 
 beforeEach(() => {
   db.reset();
+  // These tests focus on the entries list; give the day a 2 L goal so the
+  // orb readout renders (ARK-49 removed the implicit default goal).
+  db.seedGoal('2026-11-19', 2000, false);
   document.head.querySelector('[data-water-tracker]')?.remove();
   const style = document.createElement('style');
   style.dataset.waterTracker = 'true';
@@ -185,7 +238,7 @@ beforeEach(() => {
 });
 
 describe('WaterTracker', () => {
-  it('omits the Water heading, date text, and Day’s water total text, centers the orb container, and renders the goal selector under the quick-add buttons', async () => {
+  it('omits the Water heading, date text, and Day’s water total text, centers the orb container, and renders the quick-add buttons under the orb', async () => {
     renderTracker();
 
     const orb = await screen.findByRole('progressbar', {
@@ -193,8 +246,6 @@ describe('WaterTracker', () => {
     });
     const firstAddButton = screen.getByRole('button', { name: /^1 dl$/ });
     const lastAddButton = screen.getByRole('button', { name: /^4 dl$/ });
-    const goalInput = screen.getByLabelText('Daily water goal (L)');
-    const saveGoalButton = screen.getByRole('button', { name: 'Save goal' });
 
     expect(
       screen.queryByRole('heading', { name: 'Water' })
@@ -204,6 +255,12 @@ describe('WaterTracker', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("Day's water total")).not.toBeInTheDocument();
     expect(screen.queryByText('0 ml', { exact: true })).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText('Daily water goal (L)')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Save goal' })
+    ).not.toBeInTheDocument();
 
     const meter = orb.parentElement;
     expect(meter).toHaveClass('water__goal-meter');
@@ -217,11 +274,7 @@ describe('WaterTracker', () => {
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(
-      lastAddButton.compareDocumentPosition(goalInput) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(
-      lastAddButton.compareDocumentPosition(saveGoalButton) &
+      orb.compareDocumentPosition(lastAddButton) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });

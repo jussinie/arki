@@ -117,9 +117,42 @@ async function seedStoryDay(): Promise<void> {
   }
 }
 
+async function seedStoryGoal(): Promise<void> {
+  const { url, anonKey } = getSupabaseCredentials();
+  const client = createClient<Database>(url, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+
+  const { error: signInError } = await client.auth.signInWithPassword({
+    email: TEST_EMAIL,
+    password: TEST_PASSWORD,
+  });
+  if (signInError) {
+    throw signInError;
+  }
+
+  // ARK-49 removed the implicit default goal, so the orb readout needs a
+  // stored one. The upsert is idempotent and the row is shared with the
+  // other test@example.com suites, so it is never deleted here.
+  const { error } = await client
+    .from('water_goals')
+    .upsert(
+      { local_date: '2026-11-01', goal_ml: 2000, single_day: false },
+      { onConflict: 'user_id,local_date,single_day' }
+    );
+  if (error) {
+    throw error;
+  }
+}
+
 test.beforeEach(async () => {
   await clearStoryDays();
   await seedStoryDay();
+  await seedStoryGoal();
 });
 
 test.afterAll(async () => {
