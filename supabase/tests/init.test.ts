@@ -928,4 +928,33 @@ describe('water_goals per-day rows, resolution, and RLS (ARK-49)', () => {
     expect(userBReadError).toBeNull();
     expect(userBRead).toEqual([]);
   });
+
+  it('lets the owner update goal_ml and still rejects 99 on update', async () => {
+    const { error: insertError } = await goals(userAClient).insert({
+      local_date: '2026-11-20',
+      goal_ml: 2200,
+      single_day: false,
+    });
+    expect(insertError).toBeNull();
+
+    const { data: updated, error: updateError } = await goals(userAClient)
+      .update({ goal_ml: 3000 })
+      .eq('local_date', '2026-11-20')
+      .eq('single_day', false)
+      .select('local_date, goal_ml, single_day');
+    expect(updateError).toBeNull();
+    expect(updated).toEqual([
+      { local_date: '2026-11-20', goal_ml: 3000, single_day: false },
+    ]);
+
+    const { error: tooSmallError } = await goals(userAClient)
+      .update({ goal_ml: 99 })
+      .eq('local_date', '2026-11-20')
+      .eq('single_day', false);
+    expect(tooSmallError).not.toBeNull();
+
+    await expect(listWaterGoals(userAClient)).resolves.toEqual([
+      { localDate: '2026-11-20', goalMl: 3000, singleDay: false },
+    ]);
+  });
 });
