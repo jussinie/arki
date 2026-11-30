@@ -7,6 +7,7 @@ const TODAY = '2026-11-20';
 const TOMORROW = '2026-11-21';
 const YESTERDAY = '2026-11-19';
 const BEFORE_ANY_GOAL = '2026-11-18';
+const FUTURE = '2026-12-01';
 const TEST_EMAIL = 'other@example.com';
 const TEST_PASSWORD = 'Arki-test-password-123!';
 
@@ -72,7 +73,7 @@ async function clearGoalUserData(): Promise<void> {
   const { error: deleteWaterError } = await client
     .from('water_entries')
     .delete()
-    .in('local_date', [TODAY, TOMORROW, YESTERDAY, BEFORE_ANY_GOAL]);
+    .in('local_date', [TODAY, TOMORROW, YESTERDAY, BEFORE_ANY_GOAL, FUTURE]);
   if (deleteWaterError) {
     throw deleteWaterError;
   }
@@ -236,6 +237,42 @@ test.describe('Water goal in Settings', () => {
       page.getByRole('heading', { name: 'Today', exact: true })
     ).toBeVisible();
     await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2500');
+  });
+
+  test('a future-dated goal set from today does not apply until that date', async ({
+    page,
+  }) => {
+    await signIn(page, TODAY);
+    await openSettings(page);
+
+    await page.getByLabel('Goal date').fill(FUTURE);
+    await expect(
+      page.getByText(
+        'Applies every day from Tue, 1 Dec 2026 until you change it.'
+      )
+    ).toBeVisible();
+    await page.getByLabel('Daily water goal (L)').fill('3');
+    await page.getByRole('button', { name: 'Save goal' }).click();
+    await expect(page.getByLabel('Daily water goal (L)')).toHaveValue('3');
+
+    await page.getByRole('link', { name: 'Water' }).click();
+    await expect(
+      page.getByText('No water goal set. Set one in Settings.')
+    ).toBeVisible();
+    await expect(goalOrb(page)).toHaveCount(0);
+
+    await page.getByLabel('Choose date').fill(FUTURE);
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '3000');
+    await expect(goalOrb(page)).toHaveAttribute(
+      'aria-valuetext',
+      '0 ml of 3 L'
+    );
+
+    await page.getByRole('button', { name: 'Today' }).click();
+    await expect(
+      page.getByText('No water goal set. Set one in Settings.')
+    ).toBeVisible();
+    await expect(goalOrb(page)).toHaveCount(0);
   });
 
   test('a goal added for a past date affects only that date', async ({
