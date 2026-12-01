@@ -314,6 +314,108 @@ describe('WaterGoalSetting saves', () => {
     ]);
   });
 
+  it('prefills a past date from its change point when that date has no exception', async () => {
+    seedGoal('2026-11-19', 2500, false);
+    renderSetting();
+
+    fireEvent.change(await screen.findByLabelText('Goal date'), {
+      target: { value: '2026-11-19' },
+    });
+
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('2.5');
+    expect(
+      screen.getByText('Applies only to Thu, 19 Nov 2026.')
+    ).toBeInTheDocument();
+  });
+
+  it('saves a past-dated goal beside an existing change point as a single-day exception', async () => {
+    seedGoal('2026-11-19', 2000, false);
+    renderSetting();
+
+    fireEvent.change(await screen.findByLabelText('Goal date'), {
+      target: { value: '2026-11-19' },
+    });
+    expect(await screen.findByLabelText('Daily water goal (L)')).toHaveValue(
+      '2'
+    );
+    await saveGoal('1.5');
+    await waitFor(() => expect(db.upserts).toHaveLength(1));
+
+    expect(db.upserts).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-19',
+        goal_ml: 1500,
+        single_day: true,
+      },
+    ]);
+    expect(db.goals).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-19',
+        goal_ml: 2000,
+        single_day: false,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-19',
+        goal_ml: 1500,
+        single_day: true,
+      },
+    ]);
+  });
+
+  it('saves today as a change point after the date was first set to a past day', async () => {
+    renderSetting();
+    fireEvent.change(await screen.findByLabelText('Goal date'), {
+      target: { value: '2026-11-19' },
+    });
+    expect(
+      screen.getByText('Applies only to Thu, 19 Nov 2026.')
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Goal date'), {
+      target: { value: TODAY },
+    });
+    expect(
+      screen.getByText(
+        'Applies every day from Fri, 20 Nov 2026 until you change it.'
+      )
+    ).toBeInTheDocument();
+    await saveGoal('2.5');
+    await waitFor(() => expect(db.upserts).toHaveLength(1));
+
+    expect(db.upserts).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: TODAY,
+        goal_ml: 2500,
+        single_day: false,
+      },
+    ]);
+  });
+
+  it('saves a year-boundary past date as a single-day exception', async () => {
+    renderSetting('2027-01-01');
+    fireEvent.change(await screen.findByLabelText('Goal date'), {
+      target: { value: '2026-12-31' },
+    });
+    expect(
+      screen.getByText('Applies only to Thu, 31 Dec 2026.')
+    ).toBeInTheDocument();
+    await saveGoal('1');
+    await waitFor(() => expect(db.upserts).toHaveLength(1));
+
+    expect(db.upserts).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-31',
+        goal_ml: 1000,
+        single_day: true,
+      },
+    ]);
+  });
+
   it('saves a comma decimal as liters and rewrites the draft in dotted form', async () => {
     renderSetting();
 
