@@ -928,4 +928,31 @@ describe('water_goals per-day rows, resolution, and RLS (ARK-49)', () => {
     expect(userBReadError).toBeNull();
     expect(userBRead).toEqual([]);
   });
+
+  it('lets the owner delete a change point without removing a same-date exception', async () => {
+    await saveWaterGoal(
+      { localDate: '2026-11-19', goalMl: 2000, singleDay: false },
+      userAId,
+      userAClient
+    );
+    await saveWaterGoal(
+      { localDate: '2026-11-19', goalMl: 1500, singleDay: true },
+      userAId,
+      userAClient
+    );
+
+    const { error: deleteError } = await goals(userAClient)
+      .delete()
+      .eq('local_date', '2026-11-19')
+      .eq('single_day', false)
+      .select('local_date, goal_ml, single_day');
+    expect(deleteError).toBeNull();
+
+    const rows = await listWaterGoals(userAClient);
+    expect(rows).toEqual([
+      { localDate: '2026-11-19', goalMl: 1500, singleDay: true },
+    ]);
+    expect(resolveWaterGoalMl(rows, '2026-11-19')).toBe(1500);
+    expect(resolveWaterGoalMl(rows, '2026-11-20')).toBeNull();
+  });
 });
