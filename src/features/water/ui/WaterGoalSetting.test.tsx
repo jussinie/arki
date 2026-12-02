@@ -296,6 +296,29 @@ describe('WaterGoalSetting saves', () => {
     ]);
   });
 
+  it('saves a year-boundary future date as a change point, not an exception', async () => {
+    renderSetting('2026-12-31');
+    fireEvent.change(await screen.findByLabelText('Goal date'), {
+      target: { value: '2027-01-01' },
+    });
+    expect(
+      screen.getByText(
+        'Applies every day from Fri, 1 Jan 2027 until you change it.'
+      )
+    ).toBeInTheDocument();
+    await saveGoal('3');
+    await waitFor(() => expect(db.upserts).toHaveLength(1));
+
+    expect(db.upserts).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2027-01-01',
+        goal_ml: 3000,
+        single_day: false,
+      },
+    ]);
+  });
+
   it('saves a past-dated goal as a single-day exception', async () => {
     renderSetting();
     fireEvent.change(await screen.findByLabelText('Goal date'), {

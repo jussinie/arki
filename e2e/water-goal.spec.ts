@@ -238,6 +238,28 @@ test.describe('Water goal in Settings', () => {
     await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2500');
   });
 
+  test('a later change point set for today preserves yesterday', async ({
+    page,
+  }) => {
+    await seedGoal(YESTERDAY, 2000, false);
+    await signIn(page, TODAY);
+    await openSettings(page);
+
+    await expect(page.getByLabel('Goal date')).toHaveValue(TODAY);
+    await page.getByLabel('Daily water goal (L)').fill('2.5');
+    await page.getByRole('button', { name: 'Save goal' }).click();
+    await expect(page.getByLabel('Daily water goal (L)')).toHaveValue('2.5');
+
+    await page.getByRole('link', { name: 'Water' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2500');
+
+    await page.getByRole('button', { name: 'Previous day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2000');
+
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2500');
+  });
+
   test('a goal added for a past date affects only that date', async ({
     page,
   }) => {
