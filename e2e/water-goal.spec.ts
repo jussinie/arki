@@ -213,6 +213,36 @@ test.describe('Water goal in Settings', () => {
     await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2500');
   });
 
+  test('replacing today existing change point updates later days too', async ({
+    page,
+  }) => {
+    await seedGoal(TODAY, 2500, false);
+    await signIn(page, TODAY);
+    await openSettings(page);
+
+    await expect(page.getByLabel('Goal date')).toHaveValue(TODAY);
+    await expect(page.getByLabel('Daily water goal (L)')).toHaveValue('2.5');
+    await expect(
+      page.getByText(
+        'Applies every day from Fri, 20 Nov 2026 until you change it.'
+      )
+    ).toBeVisible();
+
+    await page.getByLabel('Daily water goal (L)').fill('3');
+    await page.getByRole('button', { name: 'Save goal' }).click();
+    await expect(page.getByLabel('Daily water goal (L)')).toHaveValue('3');
+
+    await page.getByRole('link', { name: 'Water' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '3000');
+
+    await page.clock.setFixedTime(new Date(`${TOMORROW}T12:00:00Z`));
+    await page.reload();
+    await expect(
+      page.getByRole('heading', { name: 'Today', exact: true })
+    ).toBeVisible();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '3000');
+  });
+
   test('changing the goal on a later day preserves earlier days', async ({
     page,
   }) => {
