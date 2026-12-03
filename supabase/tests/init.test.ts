@@ -900,6 +900,57 @@ describe('water_goals per-day rows, resolution, and RLS (ARK-49)', () => {
     ]);
   });
 
+  it('rejects saveWaterGoal that names another user and keeps listWaterGoals user-scoped', async () => {
+    await saveWaterGoal(
+      { localDate: '2026-11-20', goalMl: 2200, singleDay: false },
+      userAId,
+      userAClient
+    );
+
+    await expect(
+      saveWaterGoal(
+        { localDate: '2026-11-21', goalMl: 3000, singleDay: false },
+        userBId,
+        userAClient
+      )
+    ).rejects.toMatchObject({ message: expect.any(String) });
+
+    await expect(listWaterGoals(userAClient)).resolves.toEqual([
+      { localDate: '2026-11-20', goalMl: 2200, singleDay: false },
+    ]);
+    await expect(listWaterGoals(userBClient)).resolves.toEqual([]);
+    await expect(listWaterGoals(anonClient)).resolves.toEqual([]);
+  });
+
+  it('lets the owner update goal_ml to 10000 and still rejects 10001 on update', async () => {
+    const { error: insertError } = await goals(userAClient).insert({
+      local_date: '2026-11-20',
+      goal_ml: 2200,
+      single_day: false,
+    });
+    expect(insertError).toBeNull();
+
+    const { data: updated, error: updateError } = await goals(userAClient)
+      .update({ goal_ml: 10000 })
+      .eq('local_date', '2026-11-20')
+      .eq('single_day', false)
+      .select('local_date, goal_ml, single_day');
+    expect(updateError).toBeNull();
+    expect(updated).toEqual([
+      { local_date: '2026-11-20', goal_ml: 10000, single_day: false },
+    ]);
+
+    const { error: tooLargeError } = await goals(userAClient)
+      .update({ goal_ml: 10001 })
+      .eq('local_date', '2026-11-20')
+      .eq('single_day', false);
+    expect(tooLargeError).not.toBeNull();
+
+    await expect(listWaterGoals(userAClient)).resolves.toEqual([
+      { localDate: '2026-11-20', goalMl: 10000, singleDay: false },
+    ]);
+  });
+
   it('rejects reassignment of User A goal rows to User B', async () => {
     const { error: insertError } = await goals(userAClient).insert({
       local_date: '2026-11-20',

@@ -314,6 +314,40 @@ describe('WaterGoalSetting saves', () => {
     ]);
   });
 
+  it('replaces today existing change point instead of adding an exception', async () => {
+    seedGoal(TODAY, 2500, false);
+    renderSetting();
+
+    expect(await screen.findByLabelText('Daily water goal (L)')).toHaveValue(
+      '2.5'
+    );
+    expect(
+      screen.getByText(
+        'Applies every day from Fri, 20 Nov 2026 until you change it.'
+      )
+    ).toBeInTheDocument();
+    await saveGoal('3');
+    await waitFor(() => expect(db.upserts).toHaveLength(1));
+
+    expect(db.upserts).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: TODAY,
+        goal_ml: 3000,
+        single_day: false,
+      },
+    ]);
+    expect(db.goals).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: TODAY,
+        goal_ml: 3000,
+        single_day: false,
+      },
+    ]);
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('3');
+  });
+
   it('saves a comma decimal as liters and rewrites the draft in dotted form', async () => {
     renderSetting();
 
