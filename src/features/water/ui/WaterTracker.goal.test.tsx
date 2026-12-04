@@ -265,6 +265,31 @@ describe('WaterTracker daily goal display', () => {
     ).toHaveAttribute('aria-valuemax', '2000');
   });
 
+  it('lets an exception-only row cover that day and leaves neighboring days empty', async () => {
+    seedGoal('2026-11-20', 1500, true);
+    const { rerender } = renderTracker('2026-11-20');
+
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '1500');
+
+    rerender(<WaterTracker localDate="2026-11-19" />);
+    expect(
+      await screen.findByText('No water goal set. Set one in Settings.')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('progressbar', { name: 'Daily water goal' })
+    ).not.toBeInTheDocument();
+
+    rerender(<WaterTracker localDate="2026-11-21" />);
+    expect(
+      await screen.findByText('No water goal set. Set one in Settings.')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('progressbar', { name: 'Daily water goal' })
+    ).not.toBeInTheDocument();
+  });
+
   it('shows a no-goal note on a day without a goal and still tracks water', async () => {
     renderTracker('2026-11-20');
 

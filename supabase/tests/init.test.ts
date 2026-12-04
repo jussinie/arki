@@ -900,6 +900,56 @@ describe('water_goals per-day rows, resolution, and RLS (ARK-49)', () => {
     ]);
   });
 
+  it('does not apply an exception-only row to other days', async () => {
+    await saveWaterGoal(
+      { localDate: '2026-11-20', goalMl: 1500, singleDay: true },
+      userAId,
+      userAClient
+    );
+
+    const rows = await listWaterGoals(userAClient);
+    expect(rows).toEqual([
+      { localDate: '2026-11-20', goalMl: 1500, singleDay: true },
+    ]);
+    expect(resolveWaterGoalMl(rows, '2026-11-19')).toBeNull();
+    expect(resolveWaterGoalMl(rows, '2026-11-20')).toBe(1500);
+    expect(resolveWaterGoalMl(rows, '2026-11-21')).toBeNull();
+  });
+
+  it('lets saveWaterGoal store 100 ml and 10000 ml', async () => {
+    await expect(
+      saveWaterGoal(
+        { localDate: '2026-11-20', goalMl: 100, singleDay: false },
+        userAId,
+        userAClient
+      )
+    ).resolves.toEqual({
+      localDate: '2026-11-20',
+      goalMl: 100,
+      singleDay: false,
+    });
+    await expect(
+      saveWaterGoal(
+        { localDate: '2026-11-21', goalMl: 10000, singleDay: true },
+        userAId,
+        userAClient
+      )
+    ).resolves.toEqual({
+      localDate: '2026-11-21',
+      goalMl: 10000,
+      singleDay: true,
+    });
+
+    const rows = await listWaterGoals(userAClient);
+    expect(rows).toEqual([
+      { localDate: '2026-11-20', goalMl: 100, singleDay: false },
+      { localDate: '2026-11-21', goalMl: 10000, singleDay: true },
+    ]);
+    expect(resolveWaterGoalMl(rows, '2026-11-20')).toBe(100);
+    expect(resolveWaterGoalMl(rows, '2026-11-21')).toBe(10000);
+    expect(resolveWaterGoalMl(rows, '2026-11-22')).toBe(100);
+  });
+
   it('rejects reassignment of User A goal rows to User B', async () => {
     const { error: insertError } = await goals(userAClient).insert({
       local_date: '2026-11-20',

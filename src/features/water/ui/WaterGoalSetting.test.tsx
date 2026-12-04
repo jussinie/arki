@@ -314,6 +314,76 @@ describe('WaterGoalSetting saves', () => {
     ]);
   });
 
+  it('replaces an existing past exception without rewriting the change point', async () => {
+    seedGoal('2026-11-19', 2000, false);
+    seedGoal('2026-11-19', 1500, true);
+    renderSetting();
+
+    fireEvent.change(await screen.findByLabelText('Goal date'), {
+      target: { value: '2026-11-19' },
+    });
+    expect(await screen.findByLabelText('Daily water goal (L)')).toHaveValue(
+      '1.5'
+    );
+    expect(
+      screen.getByText('Applies only to Thu, 19 Nov 2026.')
+    ).toBeInTheDocument();
+    await saveGoal('1.8');
+    await waitFor(() => expect(db.upserts).toHaveLength(1));
+
+    expect(db.upserts).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-19',
+        goal_ml: 1800,
+        single_day: true,
+      },
+    ]);
+    expect(db.goals).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-19',
+        goal_ml: 2000,
+        single_day: false,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-19',
+        goal_ml: 1800,
+        single_day: true,
+      },
+    ]);
+  });
+
+  it('saves 0.1 L and 10 L as change points at the millilitre bounds', async () => {
+    renderSetting();
+    await saveGoal('0.1');
+    await waitFor(() => expect(db.upserts).toHaveLength(1));
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('0.1');
+
+    fireEvent.change(screen.getByLabelText('Goal date'), {
+      target: { value: '2026-12-01' },
+    });
+    await saveGoal('10');
+    await waitFor(() => expect(db.upserts).toHaveLength(2));
+
+    expect(db.upserts).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: TODAY,
+        goal_ml: 100,
+        single_day: false,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-01',
+        goal_ml: 10000,
+        single_day: false,
+      },
+    ]);
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('10');
+  });
+
   it('saves a comma decimal as liters and rewrites the draft in dotted form', async () => {
     renderSetting();
 
