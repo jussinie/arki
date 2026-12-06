@@ -581,4 +581,125 @@ describe('useSetWaterGoal', () => {
       },
     ]);
   });
+
+  it('restores the earlier change point when a later exception save fails', async () => {
+    db.goals.push({
+      user_id: 'user-1',
+      local_date: '2026-11-19',
+      goal_ml: 2000,
+      single_day: false,
+    });
+    const { queryClient, wrapper } = createWrapper();
+    const { result } = renderHook(
+      () => ({ goals: useWaterGoals(), save: useSetWaterGoal() }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.goals.isSuccess).toBe(true));
+    db.setWriteError(new Error('permission denied'));
+    const releaseWrites = db.holdWrites();
+
+    let saveResult: Promise<unknown> | undefined;
+    act(() => {
+      saveResult = result.current.save
+        .mutateAsync({
+          localDate: '2026-11-26',
+          goalMl: 1500,
+          singleDay: true,
+        })
+        .catch((error) => error);
+    });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(['water-goals', 'user-1'])).toEqual([
+        { localDate: '2026-11-19', goalMl: 2000, singleDay: false },
+        { localDate: '2026-11-26', goalMl: 1500, singleDay: true },
+      ])
+    );
+
+    releaseWrites();
+    await act(async () => {
+      await saveResult;
+    });
+
+    await waitFor(() => expect(result.current.save.isError).toBe(true));
+    expect(queryClient.getQueryData(['water-goals', 'user-1'])).toEqual([
+      { localDate: '2026-11-19', goalMl: 2000, singleDay: false },
+    ]);
+    expect(db.goals).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-19',
+        goal_ml: 2000,
+        single_day: false,
+      },
+    ]);
+  });
+
+  it('keeps a queued later exception beside the in-flight earlier change point', async () => {
+    const { queryClient, wrapper } = createWrapper();
+    const { result } = renderHook(
+      () => ({ goals: useWaterGoals(), save: useSetWaterGoal() }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.goals.isSuccess).toBe(true));
+    const releaseWrites = db.holdWrites();
+
+    let first: Promise<unknown> | undefined;
+    act(() => {
+      first = result.current.save.mutateAsync({
+        localDate: '2026-11-19',
+        goalMl: 2000,
+        singleDay: false,
+      });
+    });
+    await waitFor(() =>
+      expect(db.upserts).toEqual([
+        {
+          user_id: 'user-1',
+          local_date: '2026-11-19',
+          goal_ml: 2000,
+          single_day: false,
+        },
+      ])
+    );
+
+    let second: Promise<unknown> | undefined;
+    act(() => {
+      second = result.current.save.mutateAsync({
+        localDate: '2026-11-26',
+        goalMl: 1500,
+        singleDay: true,
+      });
+    });
+    expect(db.upserts).toHaveLength(1);
+
+    releaseWrites();
+    await act(async () => {
+      await first;
+      await second;
+    });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(['water-goals', 'user-1'])).toEqual([
+        { localDate: '2026-11-19', goalMl: 2000, singleDay: false },
+        { localDate: '2026-11-26', goalMl: 1500, singleDay: true },
+      ])
+    );
+    expect(db.goals).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-19',
+        goal_ml: 2000,
+        single_day: false,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-26',
+        goal_ml: 1500,
+        single_day: true,
+      },
+    ]);
+  });
 });
