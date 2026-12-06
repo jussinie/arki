@@ -314,6 +314,71 @@ describe('WaterGoalSetting saves', () => {
     ]);
   });
 
+  it('leaves later dates on their change points when an earlier change-point date has an exception, then replaces the later change point', async () => {
+    seedGoal('2026-11-19', 2000, false);
+    seedGoal('2026-11-22', 3000, false);
+    seedGoal('2026-11-19', 1500, true);
+    renderSetting();
+
+    expect(await screen.findByLabelText('Goal date')).toHaveValue(TODAY);
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('2');
+    expect(
+      screen.getByText(
+        'Applies every day from Fri, 20 Nov 2026 until you change it.'
+      )
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Goal date'), {
+      target: { value: '2026-11-19' },
+    });
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('1.5');
+    expect(
+      screen.getByText('Applies only to Thu, 19 Nov 2026.')
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Goal date'), {
+      target: { value: '2026-11-22' },
+    });
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('3');
+    expect(
+      screen.getByText(
+        'Applies every day from Sun, 22 Nov 2026 until you change it.'
+      )
+    ).toBeInTheDocument();
+    await saveGoal('3.5');
+    await waitFor(() => expect(db.upserts).toHaveLength(1));
+
+    expect(db.upserts).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-22',
+        goal_ml: 3500,
+        single_day: false,
+      },
+    ]);
+    expect(db.goals).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-19',
+        goal_ml: 2000,
+        single_day: false,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-22',
+        goal_ml: 3500,
+        single_day: false,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-19',
+        goal_ml: 1500,
+        single_day: true,
+      },
+    ]);
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('3.5');
+  });
+
   it('saves a comma decimal as liters and rewrites the draft in dotted form', async () => {
     renderSetting();
 
