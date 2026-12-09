@@ -265,6 +265,37 @@ describe('WaterTracker daily goal display', () => {
     ).toHaveAttribute('aria-valuemax', '2000');
   });
 
+  it('lets an exception after the later change point override only that day', async () => {
+    seedGoal('2026-11-19', 2000, false);
+    seedGoal('2026-11-22', 3000, false);
+    seedGoal('2026-11-24', 1500, true);
+    const { rerender } = renderTracker('2026-11-22');
+
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '3000');
+
+    rerender(<WaterTracker localDate="2026-11-23" />);
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '3000');
+
+    rerender(<WaterTracker localDate="2026-11-24" />);
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '1500');
+
+    rerender(<WaterTracker localDate="2026-11-25" />);
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '3000');
+
+    rerender(<WaterTracker localDate="2026-11-19" />);
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '2000');
+  });
+
   it('shows a no-goal note on a day without a goal and still tracks water', async () => {
     renderTracker('2026-11-20');
 
