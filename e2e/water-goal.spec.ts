@@ -238,6 +238,32 @@ test.describe('Water goal in Settings', () => {
     await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2500');
   });
 
+  test('an exception before the first change point leaves neighboring days empty or on their change points', async ({
+    page,
+  }) => {
+    await seedGoal(BEFORE_ANY_GOAL, 1500, true);
+    await seedGoal(YESTERDAY, 2000, false);
+    await seedGoal(TODAY, 3000, false);
+    await signIn(page, TODAY);
+
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '3000');
+
+    await page.getByRole('button', { name: 'Previous day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2000');
+
+    await page.getByRole('button', { name: 'Previous day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '1500');
+
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2000');
+
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '3000');
+
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '3000');
+  });
+
   test('a goal added for a past date affects only that date', async ({
     page,
   }) => {
