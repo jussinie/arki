@@ -80,7 +80,7 @@ jobs:
           retention-days: 7
 
   deploy:
-    name: Deploy staging
+    name: Deploy production
     needs: [ci]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -105,6 +105,9 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_PAGES_PROJECT_NAME: ${{ secrets.CLOUDFLARE_PAGES_PROJECT_NAME }}
@@ -113,6 +116,9 @@ jobs:
           for var in \
             VITE_SUPABASE_URL \
             VITE_SUPABASE_ANON_KEY \
+            SUPABASE_PROJECT_ID \
+            SUPABASE_ACCESS_TOKEN \
+            SUPABASE_DB_PASSWORD \
             CLOUDFLARE_API_TOKEN \
             CLOUDFLARE_ACCOUNT_ID \
             CLOUDFLARE_PAGES_PROJECT_NAME
@@ -123,6 +129,22 @@ jobs:
             fi
           done
           exit "$missing"
+
+      # Migrate the schema before the new client ships; a failed push stops the
+      # deploy. The live client briefly runs against the new schema, so
+      # migrations must stay backward-compatible with it (expand/contract).
+      - name: Link Supabase project
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+        run: npx supabase link --project-ref "$SUPABASE_PROJECT_ID" --yes
+
+      - name: Push database migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: npx supabase db push --remote --yes
 
       - name: Build SPA
         env:
