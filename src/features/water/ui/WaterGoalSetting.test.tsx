@@ -283,9 +283,50 @@ describe('WaterGoalSetting saves', () => {
     fireEvent.change(await screen.findByLabelText('Goal date'), {
       target: { value: '2026-12-01' },
     });
+    expect(
+      screen.getByText(
+        'Applies every day from Tue, 1 Dec 2026 until you change it.'
+      )
+    ).toBeInTheDocument();
     await saveGoal('3');
     await waitFor(() => expect(db.upserts).toHaveLength(1));
 
+    expect(db.upserts).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-01',
+        goal_ml: 3000,
+        single_day: false,
+      },
+    ]);
+  });
+
+  it('leaves the today field empty when the only goal starts in the future', async () => {
+    seedGoal('2026-12-01', 3000, false);
+    renderSetting();
+
+    expect(await screen.findByLabelText('Goal date')).toHaveValue(TODAY);
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('');
+  });
+
+  it('keeps today prefilled after a later change point is saved', async () => {
+    seedGoal(TODAY, 2500, false);
+    renderSetting();
+
+    expect(await screen.findByLabelText('Daily water goal (L)')).toHaveValue(
+      '2.5'
+    );
+    fireEvent.change(screen.getByLabelText('Goal date'), {
+      target: { value: '2026-12-01' },
+    });
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('2.5');
+    await saveGoal('3');
+    await waitFor(() => expect(db.upserts).toHaveLength(1));
+
+    fireEvent.change(screen.getByLabelText('Goal date'), {
+      target: { value: TODAY },
+    });
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('2.5');
     expect(db.upserts).toEqual([
       {
         user_id: 'user-1',
@@ -380,6 +421,30 @@ describe('WaterGoalSetting validation and errors', () => {
       'aria-invalid',
       'true'
     );
+    expect(db.upserts).toEqual([]);
+  });
+
+  it('rejects a malformed date before writing', async () => {
+    renderSetting();
+
+    for (const invalid of ['2026-13-40', 'not-a-date', '2026-02-30']) {
+      fireEvent.change(await screen.findByLabelText('Goal date'), {
+        target: { value: invalid },
+      });
+      await saveGoal('2.5');
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Choose a valid date.'
+      );
+      expect(screen.getByLabelText('Goal date')).toHaveAttribute(
+        'aria-invalid',
+        'true'
+      );
+      expect(
+        screen.queryByText(/Applies every day from|Applies only to/)
+      ).not.toBeInTheDocument();
+    }
+
     expect(db.upserts).toEqual([]);
   });
 
