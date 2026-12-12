@@ -550,6 +550,36 @@ describe('water_entries table, RLS, and idempotency (ARK-9)', () => {
     );
   });
 
+  it('lists two 200 ml rows on the same local_date as separate entries', async () => {
+    const firstId = crypto.randomUUID();
+    const secondId = crypto.randomUUID();
+    userACreatedIds.push(firstId, secondId);
+
+    const { error } = await userAClient.from('water_entries').insert([
+      {
+        id: firstId,
+        amount_ml: 200,
+        local_date: '2026-11-20',
+        logged_at: '2026-11-20T08:00:00Z',
+      },
+      {
+        id: secondId,
+        amount_ml: 200,
+        local_date: '2026-11-20',
+        logged_at: '2026-11-20T09:00:00Z',
+      },
+    ]);
+    expect(error).toBeNull();
+
+    await expect(listWaterEntries('2026-11-20', userAClient)).resolves.toEqual([
+      { id: firstId, amountMl: 200, localDate: '2026-11-20' },
+      { id: secondId, amountMl: 200, localDate: '2026-11-20' },
+    ]);
+    await expect(listWaterEntries('2026-11-20', userBClient)).resolves.toEqual(
+      []
+    );
+  });
+
   it('lists only the authenticated user entries for the requested local_date in logged_at order', async () => {
     const firstId = crypto.randomUUID();
     const secondId = crypto.randomUUID();
@@ -583,6 +613,49 @@ describe('water_entries table, RLS, and idempotency (ARK-9)', () => {
     await expect(listWaterEntries('2026-11-20', userAClient)).resolves.toEqual([
       { id: firstId, amountMl: 100, localDate: '2026-11-20' },
       { id: secondId, amountMl: 200, localDate: '2026-11-20' },
+    ]);
+    await expect(listWaterEntries('2026-11-20', userBClient)).resolves.toEqual(
+      []
+    );
+  });
+
+  it('lists a newly added entry after existing rows in logged_at order', async () => {
+    const firstId = crypto.randomUUID();
+    const secondId = crypto.randomUUID();
+    const addedId = crypto.randomUUID();
+    userACreatedIds.push(firstId, secondId, addedId);
+
+    const { error } = await userAClient.from('water_entries').insert([
+      {
+        id: secondId,
+        amount_ml: 500,
+        local_date: '2026-11-20',
+        logged_at: '2026-11-20T09:00:00Z',
+      },
+      {
+        id: firstId,
+        amount_ml: 200,
+        local_date: '2026-11-20',
+        logged_at: '2026-11-20T08:00:00Z',
+      },
+    ]);
+    expect(error).toBeNull();
+
+    await expect(
+      addWaterEntry(
+        { id: addedId, amountMl: 100, localDate: '2026-11-20' },
+        userAClient
+      )
+    ).resolves.toEqual({
+      id: addedId,
+      amountMl: 100,
+      localDate: '2026-11-20',
+    });
+
+    await expect(listWaterEntries('2026-11-20', userAClient)).resolves.toEqual([
+      { id: firstId, amountMl: 200, localDate: '2026-11-20' },
+      { id: secondId, amountMl: 500, localDate: '2026-11-20' },
+      { id: addedId, amountMl: 100, localDate: '2026-11-20' },
     ]);
     await expect(listWaterEntries('2026-11-20', userBClient)).resolves.toEqual(
       []
@@ -1000,5 +1073,34 @@ describe('water_goals per-day rows, resolution, and RLS (ARK-49)', () => {
       .eq('user_id', userAId);
     expect(userBReadError).toBeNull();
     expect(userBRead).toEqual([]);
+  });
+
+  it('lets the owner update goal_ml and still rejects 99 on update', async () => {
+    const { error: insertError } = await goals(userAClient).insert({
+      local_date: '2026-11-20',
+      goal_ml: 2200,
+      single_day: false,
+    });
+    expect(insertError).toBeNull();
+
+    const { data: updated, error: updateError } = await goals(userAClient)
+      .update({ goal_ml: 3000 })
+      .eq('local_date', '2026-11-20')
+      .eq('single_day', false)
+      .select('local_date, goal_ml, single_day');
+    expect(updateError).toBeNull();
+    expect(updated).toEqual([
+      { local_date: '2026-11-20', goal_ml: 3000, single_day: false },
+    ]);
+
+    const { error: tooSmallError } = await goals(userAClient)
+      .update({ goal_ml: 99 })
+      .eq('local_date', '2026-11-20')
+      .eq('single_day', false);
+    expect(tooSmallError).not.toBeNull();
+
+    await expect(listWaterGoals(userAClient)).resolves.toEqual([
+      { localDate: '2026-11-20', goalMl: 3000, singleDay: false },
+    ]);
   });
 });

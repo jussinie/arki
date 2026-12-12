@@ -39,9 +39,13 @@ const db = vi.hoisted(() => {
           }
           return {
             order: async () => ({
-              data: [...goalRows].sort((a, b) =>
-                a.local_date.localeCompare(b.local_date)
-              ),
+              data: [...goalRows]
+                .sort((a, b) => a.local_date.localeCompare(b.local_date))
+                .map(({ local_date, goal_ml, single_day }) => ({
+                  local_date,
+                  goal_ml,
+                  single_day,
+                })),
               error: null,
             }),
           };
@@ -122,6 +126,11 @@ const db = vi.hoisted(() => {
 
   return {
     from,
+    seed(
+      nextRows: Array<{ id: string; amount_ml: number; local_date: string }>
+    ) {
+      rows.push(...nextRows);
+    },
     seedGoal(localDate: string, goalMl = 2000, singleDay = false) {
       goalRows.push({
         user_id: 'synthetic-user',
@@ -214,6 +223,37 @@ describe('App', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
     ).toEqual(['200 ml']);
+  });
+
+  it('lists restored water entries and the local_date total on Today', async () => {
+    db.seed([
+      { id: 'entry-200', amount_ml: 200, local_date: '2026-11-20' },
+      { id: 'entry-500', amount_ml: 500, local_date: '2026-11-20' },
+      { id: 'other-day', amount_ml: 999, local_date: '2026-11-21' },
+    ]);
+    auth.getSession.mockResolvedValue({
+      data: { session: { user } },
+      error: null,
+    });
+    render(<App localDate="2026-11-20" />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Today' })
+    ).toBeInTheDocument();
+    const list = await screen.findByRole('list', { name: 'Water entries' });
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
+    ).toEqual(['200 ml', '500 ml']);
+    const orb = await screen.findByRole('progressbar', {
+      name: 'Daily water goal',
+    });
+    expect(orb).toHaveAttribute('aria-valuetext', '700 ml of 2 L');
+    expect(screen.getByText('0.7 L', { exact: true })).toBeInTheDocument();
+    expect(
+      screen.queryByText('999 ml', { exact: true })
+    ).not.toBeInTheDocument();
   });
 
   it('restores Today from an existing session', async () => {
@@ -1098,5 +1138,65 @@ describe('water goal in Settings', () => {
     expect(
       await screen.findByRole('progressbar', { name: 'Daily water goal' })
     ).toHaveAttribute('aria-valuemax', '1500');
+  });
+
+  it('shows a goal saved for today on the Water tab', async () => {
+    render(<App localDate="2026-11-20" />);
+    expect(
+      await screen.findByText('No water goal set. Set one in Settings.')
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    fireEvent.change(await screen.findByLabelText('Daily water goal (L)'), {
+      target: { value: '2.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save goal' }));
+    expect(await screen.findByLabelText('Daily water goal (L)')).toHaveValue(
+      '2.5'
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: 'Water' }));
+    const orb = await screen.findByRole('progressbar', {
+      name: 'Daily water goal',
+    });
+    expect(orb).toHaveAttribute('aria-valuemax', '2500');
+    expect(orb).toHaveAttribute('aria-valuetext', '0 ml of 2.5 L');
+  });
+
+  it('does not apply a future-dated Settings save to today', async () => {
+    render(<App localDate="2026-11-20" />);
+    await screen.findByText('No water goal set. Set one in Settings.');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    fireEvent.change(await screen.findByLabelText('Goal date'), {
+      target: { value: '2026-12-01' },
+    });
+    fireEvent.change(screen.getByLabelText('Daily water goal (L)'), {
+      target: { value: '3' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save goal' }));
+    expect(await screen.findByLabelText('Daily water goal (L)')).toHaveValue(
+      '3'
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: 'Water' }));
+    expect(
+      await screen.findByText('No water goal set. Set one in Settings.')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('progressbar', { name: 'Daily water goal' })
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Choose date'), {
+      target: { value: '2026-12-01' },
+    });
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '3000');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    expect(
+      await screen.findByText('No water goal set. Set one in Settings.')
+    ).toBeInTheDocument();
   });
 });

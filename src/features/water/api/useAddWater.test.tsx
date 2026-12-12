@@ -19,7 +19,15 @@ type StoredRow = {
 
 const db = vi.hoisted(() => {
   const rows: StoredRow[] = [];
+  const upserts: Array<{
+    id: string;
+    amount_ml: number;
+    local_date: string;
+  }> = [];
   let nextSeq = 0;
+  let upsertError: Error | null = null;
+  let writeGate: Promise<void> = Promise.resolve();
+  let releaseWrites: (() => void) | null = null;
   const selectErrors: Partial<Record<string, Error>> = {};
 
   const from = vi.fn((_table: string) => ({
@@ -72,49 +80,69 @@ const db = vi.hoisted(() => {
     upsert: (
       payload: { id: string; amount_ml: number; local_date: string },
       options?: { onConflict?: string; ignoreDuplicates?: boolean }
-    ) => ({
-      select: (_columns?: string) => ({
-        maybeSingle: async () => {
-          const existing = rows.find((row) => row.id === payload.id);
-          if (existing) {
-            if (options?.ignoreDuplicates) {
-              return { data: null, error: null };
+    ) => {
+      upserts.push(payload);
+      return {
+        select: (_columns?: string) => ({
+          maybeSingle: async () => {
+            await writeGate;
+            if (upsertError) {
+              return { data: null, error: upsertError };
             }
-            existing.amount_ml = payload.amount_ml;
-            existing.local_date = payload.local_date;
+            const existing = rows.find((row) => row.id === payload.id);
+            if (existing) {
+              if (options?.ignoreDuplicates) {
+                return { data: null, error: null };
+              }
+              existing.amount_ml = payload.amount_ml;
+              existing.local_date = payload.local_date;
+              return {
+                data: {
+                  id: existing.id,
+                  amount_ml: existing.amount_ml,
+                  local_date: existing.local_date,
+                },
+                error: null,
+              };
+            }
+            nextSeq += 1;
+            const stored: StoredRow = {
+              id: payload.id,
+              amount_ml: payload.amount_ml,
+              local_date: payload.local_date,
+              logged_at: String(nextSeq).padStart(8, '0'),
+            };
+            rows.push(stored);
             return {
               data: {
-                id: existing.id,
-                amount_ml: existing.amount_ml,
-                local_date: existing.local_date,
+                id: stored.id,
+                amount_ml: stored.amount_ml,
+                local_date: stored.local_date,
               },
               error: null,
             };
-          }
-          nextSeq += 1;
-          const stored: StoredRow = {
-            id: payload.id,
-            amount_ml: payload.amount_ml,
-            local_date: payload.local_date,
-            logged_at: String(nextSeq).padStart(8, '0'),
-          };
-          rows.push(stored);
-          return {
-            data: {
-              id: stored.id,
-              amount_ml: stored.amount_ml,
-              local_date: stored.local_date,
-            },
-            error: null,
-          };
-        },
-      }),
-    }),
+          },
+        }),
+      };
+    },
   }));
 
   return {
     rows,
+    upserts,
     from,
+    setUpsertError(error: Error | null) {
+      upsertError = error;
+    },
+    holdWrites() {
+      writeGate = new Promise<void>((resolve) => {
+        releaseWrites = resolve;
+      });
+      return () => {
+        writeGate = Promise.resolve();
+        releaseWrites?.();
+        releaseWrites = null;
+      };
     setSelectError(localDate: string, error: Error | null) {
       if (error) {
         selectErrors[localDate] = error;
@@ -124,7 +152,11 @@ const db = vi.hoisted(() => {
     },
     reset() {
       rows.length = 0;
+      upserts.length = 0;
       nextSeq = 0;
+      upsertError = null;
+      writeGate = Promise.resolve();
+      releaseWrites = null;
       for (const key of Object.keys(selectErrors)) {
         delete selectErrors[key];
       }
@@ -323,6 +355,136 @@ describe('useAddWater', () => {
     expect(result.current.yesterday.data).toEqual([]);
   });
 
+  it('does not reload the day when adding water fails', async () => {
+    const { result } = renderWater();
+    await waitFor(() => expect(result.current.today.isSuccess).toBe(true));
+    await waitFor(() => expect(result.current.yesterday.isSuccess).toBe(true));
+
+    db.setUpsertError(new Error('insert failed'));
+    db.rows.push({
+      id: 'hidden',
+      amount_ml: 200,
+      local_date: today,
+      logged_at: '00000000',
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.add.mutateAsync({
+          id: 'op-fail',
+          amountMl: 100,
+          localDate: today,
+        })
+      ).rejects.toThrow('insert failed');
+    });
+
+    expect(result.current.today.data).toEqual([]);
+    expect(result.current.yesterday.data).toEqual([]);
+  });
+
+  it('keeps both overlapping writes after they finish', async () => {
+  it('does not reload another local_date after a write', async () => {
+    db.rows.push({
+      id: 'yesterday-row',
+      amount_ml: 300,
+      local_date: yesterday,
+      logged_at: '00000000',
+    });
+    const { result } = renderWater();
+    await waitFor(() => expect(result.current.today.isSuccess).toBe(true));
+    await waitFor(() =>
+      expect(result.current.yesterday.data).toEqual([
+        { id: 'yesterday-row', amountMl: 300, localDate: yesterday },
+      ])
+    );
+
+    await act(async () => {
+      await result.current.add.mutateAsync({
+        id: 'op-today',
+        amountMl: 250,
+        localDate: today,
+      });
+    });
+
+    await waitFor(() =>
+      expect(result.current.today.data).toEqual([
+        { id: 'op-today', amountMl: 250, localDate: today },
+      ])
+    );
+    expect(result.current.yesterday.data).toEqual([
+      { id: 'yesterday-row', amountMl: 300, localDate: yesterday },
+    ]);
+  });
+
+  it('reloads the original local_date when the same operation id is retried on another day', async () => {
+    const { result } = renderWater();
+    await waitFor(() => expect(result.current.today.isSuccess).toBe(true));
+    await waitFor(() => expect(result.current.yesterday.isSuccess).toBe(true));
+
+    const releaseWrites = db.holdWrites();
+    let first: Promise<unknown> | undefined;
+    let second: Promise<unknown> | undefined;
+    act(() => {
+      first = result.current.add.mutateAsync({
+        id: 'op-1',
+        amountMl: 100,
+        localDate: today,
+      });
+    });
+    act(() => {
+      second = result.current.add.mutateAsync({
+        id: 'op-2',
+        amountMl: 200,
+        localDate: today,
+      });
+    });
+
+    await waitFor(() => expect(db.upserts).toHaveLength(2));
+    expect(result.current.today.data).toEqual([]);
+
+    releaseWrites();
+    await act(async () => {
+      await first;
+      await second;
+    await act(async () => {
+      await result.current.add.mutateAsync({
+        id: 'op-retry',
+        amountMl: 250,
+        localDate: today,
+      });
+    });
+    await waitFor(() =>
+      expect(result.current.today.data).toEqual([
+        { id: 'op-retry', amountMl: 250, localDate: today },
+      ])
+    );
+
+    db.rows.push({
+      id: 'other-tab',
+      amount_ml: 100,
+      local_date: today,
+      logged_at: '00000002',
+    });
+
+    await act(async () => {
+      await result.current.add.mutateAsync({
+        id: 'op-retry',
+        amountMl: 400,
+        localDate: yesterday,
+      });
+    });
+
+    await waitFor(() =>
+      expect(result.current.today.data).toEqual([
+        { id: 'op-1', amountMl: 100, localDate: today },
+        { id: 'op-2', amountMl: 200, localDate: today },
+        { id: 'op-retry', amountMl: 250, localDate: today },
+        { id: 'other-tab', amountMl: 100, localDate: today },
+      ])
+    );
+    expect(result.current.yesterday.data).toEqual([]);
+  });
+
   it('stores one row when the same operation id is sent twice', async () => {
     const { result } = renderWater();
     await waitFor(() => expect(result.current.today.isSuccess).toBe(true));
@@ -345,6 +507,27 @@ describe('useAddWater', () => {
 });
 
 describe('water Supabase API', () => {
+  it('asks Postgres to return water entries in logged_at order', async () => {
+    const calls: Array<{
+      column: string;
+      options?: { ascending?: boolean };
+    }> = [];
+    const recordingClient = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            order: async (
+              column: string,
+              options?: { ascending?: boolean }
+            ) => {
+              if (options === undefined) {
+                calls.push({ column });
+              } else {
+                calls.push({ column, options });
+              }
+              return { data: [], error: null };
+            },
+          }),
   it('asks Postgres for the requested local_date', async () => {
     const calls: Array<{ column: string; value: string }> = [];
     const recordingClient = {
@@ -363,6 +546,8 @@ describe('water Supabase API', () => {
     await expect(
       listWaterEntries(today, recordingClient as never)
     ).resolves.toEqual([]);
+    expect(calls).toEqual([
+      { column: 'logged_at', options: { ascending: true } },
     expect(calls).toEqual([{ column: 'local_date', value: today }]);
   });
 
