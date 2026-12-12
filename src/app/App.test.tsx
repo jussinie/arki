@@ -231,6 +231,7 @@ describe('App', () => {
       { id: 'entry-500', amount_ml: 500, local_date: '2026-11-20' },
       { id: 'other-day', amount_ml: 999, local_date: '2026-11-21' },
     ]);
+    db.seedGoal('2026-11-20');
     auth.getSession.mockResolvedValue({
       data: { session: { user } },
       error: null,
@@ -1198,5 +1199,39 @@ describe('water goal in Settings', () => {
     expect(
       await screen.findByText('No water goal set. Set one in Settings.')
     ).toBeInTheDocument();
+  });
+
+  it('does not rewrite yesterday when Settings saves a later change point for today', async () => {
+    db.seedGoal('2026-11-19', 2000);
+    render(<App localDate="2026-11-20" />);
+
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '2000');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    expect(await screen.findByLabelText('Goal date')).toHaveValue('2026-11-20');
+    fireEvent.change(screen.getByLabelText('Daily water goal (L)'), {
+      target: { value: '2.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save goal' }));
+    expect(await screen.findByLabelText('Daily water goal (L)')).toHaveValue(
+      '2.5'
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: 'Water' }));
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '2500');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous day' }));
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '2000');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next day' }));
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '2500');
   });
 });
