@@ -126,8 +126,8 @@ describe('WaterTracker loading and missing-goal states', () => {
   });
 
   it('still lists water entries while the goal is loading', () => {
-    waterGoal.isPending = true;
-    waterGoal.data = undefined;
+    waterGoals.isPending = true;
+    waterGoals.data = undefined;
     waterDay.data = [
       { id: 'entry-200', amountMl: 200, localDate: '2026-11-20' },
       { id: 'entry-500', amountMl: 500, localDate: '2026-11-20' },
@@ -143,8 +143,8 @@ describe('WaterTracker loading and missing-goal states', () => {
   });
 
   it('still lists water entries when the water goal fails to load', () => {
-    waterGoal.isError = true;
-    waterGoal.data = undefined;
+    waterGoals.isError = true;
+    waterGoals.data = undefined;
     waterDay.data = [
       { id: 'entry-200', amountMl: 200, localDate: '2026-11-20' },
       { id: 'entry-500', amountMl: 500, localDate: '2026-11-20' },
