@@ -708,6 +708,99 @@ describe('water_goals per-day rows, resolution, and RLS (ARK-49)', () => {
     expect(resolveWaterGoalMl(rows, '2026-11-24')).toBe(2000);
   });
 
+  it('lets two consecutive exceptions after the later change point override only those days', async () => {
+    await saveWaterGoal(
+      { localDate: '2026-11-20', goalMl: 2000, singleDay: false },
+      userAId,
+      userAClient
+    );
+    await saveWaterGoal(
+      { localDate: '2026-11-22', goalMl: 3000, singleDay: false },
+      userAId,
+      userAClient
+    );
+    await saveWaterGoal(
+      { localDate: '2026-11-24', goalMl: 1500, singleDay: true },
+      userAId,
+      userAClient
+    );
+    await saveWaterGoal(
+      { localDate: '2026-11-25', goalMl: 1800, singleDay: true },
+      userAId,
+      userAClient
+    );
+
+    const rows = await listWaterGoals(userAClient);
+    expect(rows).toHaveLength(4);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { localDate: '2026-11-20', goalMl: 2000, singleDay: false },
+        { localDate: '2026-11-22', goalMl: 3000, singleDay: false },
+        { localDate: '2026-11-24', goalMl: 1500, singleDay: true },
+        { localDate: '2026-11-25', goalMl: 1800, singleDay: true },
+      ])
+    );
+    expect(resolveWaterGoalMl(rows, '2026-11-19')).toBeNull();
+    expect(resolveWaterGoalMl(rows, '2026-11-20')).toBe(2000);
+    expect(resolveWaterGoalMl(rows, '2026-11-21')).toBe(2000);
+    expect(resolveWaterGoalMl(rows, '2026-11-22')).toBe(3000);
+    expect(resolveWaterGoalMl(rows, '2026-11-23')).toBe(3000);
+    expect(resolveWaterGoalMl(rows, '2026-11-24')).toBe(1500);
+    expect(resolveWaterGoalMl(rows, '2026-11-25')).toBe(1800);
+    expect(resolveWaterGoalMl(rows, '2026-11-26')).toBe(3000);
+  });
+
+  it('lets the owner delete a later exception without dropping neighboring change points', async () => {
+    const { error: insertEarlierError } = await goals(userAClient).insert({
+      local_date: '2026-11-19',
+      goal_ml: 2000,
+      single_day: false,
+    });
+    expect(insertEarlierError).toBeNull();
+
+    const { error: insertLaterError } = await goals(userAClient).insert({
+      local_date: '2026-11-22',
+      goal_ml: 3000,
+      single_day: false,
+    });
+    expect(insertLaterError).toBeNull();
+
+    const { error: insertExceptionError } = await goals(userAClient).insert({
+      local_date: '2026-11-24',
+      goal_ml: 1500,
+      single_day: true,
+    });
+    expect(insertExceptionError).toBeNull();
+
+    const { data: deleted, error: deleteError } = await goals(userAClient)
+      .delete()
+      .eq('local_date', '2026-11-24')
+      .eq('single_day', true)
+      .select('local_date, goal_ml, single_day');
+    expect(deleteError).toBeNull();
+    expect(deleted).toEqual([
+      { local_date: '2026-11-24', goal_ml: 1500, single_day: true },
+    ]);
+
+    const rows = await listWaterGoals(userAClient);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { localDate: '2026-11-19', goalMl: 2000, singleDay: false },
+        { localDate: '2026-11-22', goalMl: 3000, singleDay: false },
+      ])
+    );
+    expect(rows).not.toEqual(
+      expect.arrayContaining([
+        { localDate: '2026-11-24', goalMl: 1500, singleDay: true },
+      ])
+    );
+    expect(resolveWaterGoalMl(rows, '2026-11-19')).toBe(2000);
+    expect(resolveWaterGoalMl(rows, '2026-11-22')).toBe(3000);
+    expect(resolveWaterGoalMl(rows, '2026-11-24')).toBe(3000);
+    expect(resolveWaterGoalMl(rows, '2026-11-25')).toBe(3000);
+  });
+
   it('keeps a single-day exception beside a change point on the same date', async () => {
     await saveWaterGoal(
       { localDate: '2026-11-20', goalMl: 2000, singleDay: false },

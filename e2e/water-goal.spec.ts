@@ -238,6 +238,39 @@ test.describe('Water goal in Settings', () => {
     await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2500');
   });
 
+  test('two consecutive exceptions after the later change point leave neighboring days on their change points', async ({
+    page,
+  }) => {
+    await seedGoal(TODAY, 2000, false);
+    await seedGoal('2026-11-22', 3000, false);
+    await seedGoal('2026-11-24', 1500, true);
+    await seedGoal('2026-11-25', 1800, true);
+    await signIn(page, TODAY);
+
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2000');
+
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '2000');
+
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '3000');
+
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '3000');
+
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '1500');
+
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '1800');
+
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '3000');
+
+    await page.getByRole('button', { name: 'Previous day' }).click();
+    await expect(goalOrb(page)).toHaveAttribute('aria-valuemax', '1800');
+  });
+
   test('a goal added for a past date affects only that date', async ({
     page,
   }) => {
