@@ -23,6 +23,12 @@ const db = vi.hoisted(() => {
     goal_ml: number;
     single_day: boolean;
   }> = [];
+  const goalUpserts: Array<{
+    user_id: string;
+    local_date: string;
+    goal_ml: number;
+    single_day: boolean;
+  }> = [];
 
   const from = vi.fn((table: string) => {
     if (table === 'water_goals') {
@@ -52,31 +58,34 @@ const db = vi.hoisted(() => {
             single_day: boolean;
           },
           _options?: { onConflict?: string }
-        ) => ({
-          select: () => ({
-            single: async () => {
-              const existing = goalRows.find(
-                (row) =>
-                  row.user_id === payload.user_id &&
-                  row.local_date === payload.local_date &&
-                  row.single_day === payload.single_day
-              );
-              if (existing) {
-                existing.goal_ml = payload.goal_ml;
-              } else {
-                goalRows.push({ ...payload });
-              }
-              return {
-                data: {
-                  local_date: payload.local_date,
-                  goal_ml: payload.goal_ml,
-                  single_day: payload.single_day,
-                },
-                error: null,
-              };
-            },
-          }),
-        }),
+        ) => {
+          goalUpserts.push({ ...payload });
+          return {
+            select: () => ({
+              single: async () => {
+                const existing = goalRows.find(
+                  (row) =>
+                    row.user_id === payload.user_id &&
+                    row.local_date === payload.local_date &&
+                    row.single_day === payload.single_day
+                );
+                if (existing) {
+                  existing.goal_ml = payload.goal_ml;
+                } else {
+                  goalRows.push({ ...payload });
+                }
+                return {
+                  data: {
+                    local_date: payload.local_date,
+                    goal_ml: payload.goal_ml,
+                    single_day: payload.single_day,
+                  },
+                  error: null,
+                };
+              },
+            }),
+          };
+        },
       };
     }
 
@@ -117,17 +126,24 @@ const db = vi.hoisted(() => {
 
   return {
     from,
-    seedGoal(localDate: string, goalMl = 2000) {
+    seed(
+      nextRows: Array<{ id: string; amount_ml: number; local_date: string }>
+    ) {
+      rows.push(...nextRows);
+    },
+    seedGoal(localDate: string, goalMl = 2000, singleDay = false) {
       goalRows.push({
         user_id: 'synthetic-user',
         local_date: localDate,
         goal_ml: goalMl,
-        single_day: false,
+        single_day: singleDay,
       });
     },
+    goalUpserts,
     reset() {
       rows.length = 0;
       goalRows.length = 0;
+      goalUpserts.length = 0;
       from.mockClear();
     },
   };
@@ -207,6 +223,37 @@ describe('App', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
     ).toEqual(['200 ml']);
+  });
+
+  it('lists restored water entries and the local_date total on Today', async () => {
+    db.seed([
+      { id: 'entry-200', amount_ml: 200, local_date: '2026-11-20' },
+      { id: 'entry-500', amount_ml: 500, local_date: '2026-11-20' },
+      { id: 'other-day', amount_ml: 999, local_date: '2026-11-21' },
+    ]);
+    auth.getSession.mockResolvedValue({
+      data: { session: { user } },
+      error: null,
+    });
+    render(<App localDate="2026-11-20" />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Today' })
+    ).toBeInTheDocument();
+    const list = await screen.findByRole('list', { name: 'Water entries' });
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent?.replace(/\s+/g, ' ').trim())
+    ).toEqual(['200 ml', '500 ml']);
+    const orb = await screen.findByRole('progressbar', {
+      name: 'Daily water goal',
+    });
+    expect(orb).toHaveAttribute('aria-valuetext', '700 ml of 2 L');
+    expect(screen.getByText('0.7 L', { exact: true })).toBeInTheDocument();
+    expect(
+      screen.queryByText('999 ml', { exact: true })
+    ).not.toBeInTheDocument();
   });
 
   it('restores Today from an existing session', async () => {
@@ -1019,6 +1066,138 @@ describe('water goal in Settings', () => {
       data: { session: { user } },
       error: null,
     });
+  });
+
+  it('keeps the Settings goal date on today after Water is on a past day, and saves a change point for today', async () => {
+    render(<App localDate="2026-11-20" />);
+    await screen.findByRole('heading', { name: 'Today' });
+    fireEvent.click(screen.getByRole('button', { name: 'Previous day' }));
+    expect(screen.getByLabelText('Choose date')).toHaveValue('2026-11-19');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    expect(await screen.findByLabelText('Goal date')).toHaveValue('2026-11-20');
+    expect(
+      screen.getByText(
+        'Applies every day from Fri, 20 Nov 2026 until you change it.'
+      )
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Daily water goal (L)'), {
+      target: { value: '2.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save goal' }));
+    await waitFor(() => expect(db.goalUpserts).toHaveLength(1));
+
+    expect(db.goalUpserts).toEqual([
+      {
+        user_id: 'synthetic-user',
+        local_date: '2026-11-20',
+        goal_ml: 2500,
+        single_day: false,
+      },
+    ]);
+  });
+
+  it('does not rewrite today when Settings corrects a past change-point day', async () => {
+    db.seedGoal('2026-11-19', 2500);
+    render(<App localDate="2026-11-20" />);
+
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '2500');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    fireEvent.change(await screen.findByLabelText('Goal date'), {
+      target: { value: '2026-11-19' },
+    });
+    expect(
+      screen.getByText('Applies only to Thu, 19 Nov 2026.')
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Daily water goal (L)')).toHaveValue('2.5');
+
+    fireEvent.change(screen.getByLabelText('Daily water goal (L)'), {
+      target: { value: '1.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save goal' }));
+    await waitFor(() => expect(db.goalUpserts).toHaveLength(1));
+    expect(db.goalUpserts).toEqual([
+      {
+        user_id: 'synthetic-user',
+        local_date: '2026-11-19',
+        goal_ml: 1500,
+        single_day: true,
+      },
+    ]);
+
+    fireEvent.click(screen.getByRole('link', { name: 'Water' }));
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '2500');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous day' }));
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '1500');
+  });
+
+  it('shows a goal saved for today on the Water tab', async () => {
+    render(<App localDate="2026-11-20" />);
+    expect(
+      await screen.findByText('No water goal set. Set one in Settings.')
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    fireEvent.change(await screen.findByLabelText('Daily water goal (L)'), {
+      target: { value: '2.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save goal' }));
+    expect(await screen.findByLabelText('Daily water goal (L)')).toHaveValue(
+      '2.5'
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: 'Water' }));
+    const orb = await screen.findByRole('progressbar', {
+      name: 'Daily water goal',
+    });
+    expect(orb).toHaveAttribute('aria-valuemax', '2500');
+    expect(orb).toHaveAttribute('aria-valuetext', '0 ml of 2.5 L');
+  });
+
+  it('does not apply a future-dated Settings save to today', async () => {
+    render(<App localDate="2026-11-20" />);
+    await screen.findByText('No water goal set. Set one in Settings.');
+
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    fireEvent.change(await screen.findByLabelText('Goal date'), {
+      target: { value: '2026-12-01' },
+    });
+    fireEvent.change(screen.getByLabelText('Daily water goal (L)'), {
+      target: { value: '3' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save goal' }));
+    expect(await screen.findByLabelText('Daily water goal (L)')).toHaveValue(
+      '3'
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: 'Water' }));
+    expect(
+      await screen.findByText('No water goal set. Set one in Settings.')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('progressbar', { name: 'Daily water goal' })
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Choose date'), {
+      target: { value: '2026-12-01' },
+    });
+    expect(
+      await screen.findByRole('progressbar', { name: 'Daily water goal' })
+    ).toHaveAttribute('aria-valuemax', '3000');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    expect(
+      await screen.findByText('No water goal set. Set one in Settings.')
+    ).toBeInTheDocument();
   });
 
   it('does not rewrite yesterday when Settings saves a later change point for today', async () => {

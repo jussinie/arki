@@ -550,6 +550,36 @@ describe('water_entries table, RLS, and idempotency (ARK-9)', () => {
     );
   });
 
+  it('lists two 200 ml rows on the same local_date as separate entries', async () => {
+    const firstId = crypto.randomUUID();
+    const secondId = crypto.randomUUID();
+    userACreatedIds.push(firstId, secondId);
+
+    const { error } = await userAClient.from('water_entries').insert([
+      {
+        id: firstId,
+        amount_ml: 200,
+        local_date: '2026-11-20',
+        logged_at: '2026-11-20T08:00:00Z',
+      },
+      {
+        id: secondId,
+        amount_ml: 200,
+        local_date: '2026-11-20',
+        logged_at: '2026-11-20T09:00:00Z',
+      },
+    ]);
+    expect(error).toBeNull();
+
+    await expect(listWaterEntries('2026-11-20', userAClient)).resolves.toEqual([
+      { id: firstId, amountMl: 200, localDate: '2026-11-20' },
+      { id: secondId, amountMl: 200, localDate: '2026-11-20' },
+    ]);
+    await expect(listWaterEntries('2026-11-20', userBClient)).resolves.toEqual(
+      []
+    );
+  });
+
   it('lists only the authenticated user entries for the requested local_date in logged_at order', async () => {
     const firstId = crypto.randomUUID();
     const secondId = crypto.randomUUID();
@@ -583,6 +613,49 @@ describe('water_entries table, RLS, and idempotency (ARK-9)', () => {
     await expect(listWaterEntries('2026-11-20', userAClient)).resolves.toEqual([
       { id: firstId, amountMl: 100, localDate: '2026-11-20' },
       { id: secondId, amountMl: 200, localDate: '2026-11-20' },
+    ]);
+    await expect(listWaterEntries('2026-11-20', userBClient)).resolves.toEqual(
+      []
+    );
+  });
+
+  it('lists a newly added entry after existing rows in logged_at order', async () => {
+    const firstId = crypto.randomUUID();
+    const secondId = crypto.randomUUID();
+    const addedId = crypto.randomUUID();
+    userACreatedIds.push(firstId, secondId, addedId);
+
+    const { error } = await userAClient.from('water_entries').insert([
+      {
+        id: secondId,
+        amount_ml: 500,
+        local_date: '2026-11-20',
+        logged_at: '2026-11-20T09:00:00Z',
+      },
+      {
+        id: firstId,
+        amount_ml: 200,
+        local_date: '2026-11-20',
+        logged_at: '2026-11-20T08:00:00Z',
+      },
+    ]);
+    expect(error).toBeNull();
+
+    await expect(
+      addWaterEntry(
+        { id: addedId, amountMl: 100, localDate: '2026-11-20' },
+        userAClient
+      )
+    ).resolves.toEqual({
+      id: addedId,
+      amountMl: 100,
+      localDate: '2026-11-20',
+    });
+
+    await expect(listWaterEntries('2026-11-20', userAClient)).resolves.toEqual([
+      { id: firstId, amountMl: 200, localDate: '2026-11-20' },
+      { id: secondId, amountMl: 500, localDate: '2026-11-20' },
+      { id: addedId, amountMl: 100, localDate: '2026-11-20' },
     ]);
     await expect(listWaterEntries('2026-11-20', userBClient)).resolves.toEqual(
       []
@@ -900,6 +973,79 @@ describe('water_goals per-day rows, resolution, and RLS (ARK-49)', () => {
     ]);
   });
 
+  it('rejects a second insert of the same user, date, and kind', async () => {
+    const { error: firstError } = await goals(userAClient).insert({
+      local_date: '2026-11-20',
+      goal_ml: 2000,
+      single_day: false,
+    });
+    expect(firstError).toBeNull();
+
+    const { error: duplicateError } = await goals(userAClient).insert({
+      local_date: '2026-11-20',
+      goal_ml: 2500,
+      single_day: false,
+    });
+    expect(duplicateError).not.toBeNull();
+
+    await expect(listWaterGoals(userAClient)).resolves.toEqual([
+      { localDate: '2026-11-20', goalMl: 2000, singleDay: false },
+    ]);
+
+    const { error: exceptionError } = await goals(userAClient).insert({
+      local_date: '2026-11-20',
+      goal_ml: 1500,
+      single_day: true,
+    });
+    expect(exceptionError).toBeNull();
+  });
+
+  it('lets the owner delete an exception without removing the change point on that date', async () => {
+    await saveWaterGoal(
+      { localDate: '2026-11-19', goalMl: 2000, singleDay: false },
+      userAId,
+      userAClient
+    );
+    await saveWaterGoal(
+      { localDate: '2026-11-19', goalMl: 1500, singleDay: true },
+      userAId,
+      userAClient
+    );
+
+    const { error: deleteError } = await goals(userAClient)
+      .delete()
+      .eq('local_date', '2026-11-19')
+      .eq('single_day', true)
+      .select('local_date, goal_ml, single_day');
+    expect(deleteError).toBeNull();
+
+    const rows = await listWaterGoals(userAClient);
+    expect(rows).toEqual([
+      { localDate: '2026-11-19', goalMl: 2000, singleDay: false },
+    ]);
+    expect(resolveWaterGoalMl(rows, '2026-11-19')).toBe(2000);
+    expect(resolveWaterGoalMl(rows, '2026-11-20')).toBe(2000);
+  });
+
+  it('rejects saveWaterGoal when local_date is not a calendar date', async () => {
+    await expect(
+      saveWaterGoal(
+        { localDate: 'not-a-date', goalMl: 2000, singleDay: false },
+        userAId,
+        userAClient
+      )
+    ).rejects.toMatchObject({ message: expect.any(String) });
+    await expect(
+      saveWaterGoal(
+        { localDate: '2026-13-40', goalMl: 2000, singleDay: false },
+        userAId,
+        userAClient
+      )
+    ).rejects.toMatchObject({ message: expect.any(String) });
+
+    await expect(listWaterGoals(userAClient)).resolves.toEqual([]);
+  });
+
   it('rejects reassignment of User A goal rows to User B', async () => {
     const { error: insertError } = await goals(userAClient).insert({
       local_date: '2026-11-20',
@@ -954,5 +1100,34 @@ describe('water_goals per-day rows, resolution, and RLS (ARK-49)', () => {
     ]);
     expect(resolveWaterGoalMl(rows, '2026-11-19')).toBe(1500);
     expect(resolveWaterGoalMl(rows, '2026-11-20')).toBeNull();
+  });
+
+  it('lets the owner update goal_ml and still rejects 99 on update', async () => {
+    const { error: insertError } = await goals(userAClient).insert({
+      local_date: '2026-11-20',
+      goal_ml: 2200,
+      single_day: false,
+    });
+    expect(insertError).toBeNull();
+
+    const { data: updated, error: updateError } = await goals(userAClient)
+      .update({ goal_ml: 3000 })
+      .eq('local_date', '2026-11-20')
+      .eq('single_day', false)
+      .select('local_date, goal_ml, single_day');
+    expect(updateError).toBeNull();
+    expect(updated).toEqual([
+      { local_date: '2026-11-20', goal_ml: 3000, single_day: false },
+    ]);
+
+    const { error: tooSmallError } = await goals(userAClient)
+      .update({ goal_ml: 99 })
+      .eq('local_date', '2026-11-20')
+      .eq('single_day', false);
+    expect(tooSmallError).not.toBeNull();
+
+    await expect(listWaterGoals(userAClient)).resolves.toEqual([
+      { localDate: '2026-11-20', goalMl: 3000, singleDay: false },
+    ]);
   });
 });
