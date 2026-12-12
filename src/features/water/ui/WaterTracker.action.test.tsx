@@ -16,15 +16,10 @@ vi.mock('../api', () => ({
     isError: false,
   }),
   useAddWater: () => addWater,
-  useWaterGoal: () => ({
-    data: 2000,
+  useWaterGoals: () => ({
+    data: [],
     isPending: false,
     isSuccess: true,
-    isError: false,
-  }),
-  useSetWaterGoal: () => ({
-    mutate: vi.fn(),
-    isPending: false,
     isError: false,
   }),
 }));
@@ -124,5 +119,18 @@ describe('WaterTracker add action', () => {
         screen.getByRole('button', { name: new RegExp(`^${dl} dl$`) })
       ).toHaveAttribute('type', 'button');
     }
+  });
+
+  it('sends the open local_date when adding water on a past day', () => {
+    const createOpId = vi.fn(() => 'op-past-day');
+    render(<WaterTracker localDate="2026-11-15" createOpId={createOpId} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /^2 dl$/ }));
+
+    expect(addWater.mutate).toHaveBeenCalledExactlyOnceWith({
+      id: 'op-past-day',
+      amountMl: 200,
+      localDate: '2026-11-15',
+    });
   });
 });

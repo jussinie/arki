@@ -70,8 +70,41 @@ async function clearWaterForStoryDay(): Promise<void> {
   }
 }
 
+async function seedStoryGoal(): Promise<void> {
+  const { url, anonKey } = getSupabaseCredentials();
+  const client = createClient<Database>(url, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+
+  const { error: signInError } = await client.auth.signInWithPassword({
+    email: TEST_EMAIL,
+    password: TEST_PASSWORD,
+  });
+  if (signInError) {
+    throw signInError;
+  }
+
+  // ARK-49 removed the implicit default goal, so the orb readout needs a
+  // stored one. The upsert is idempotent and the row is shared with the
+  // other test@example.com suites, so it is never deleted here.
+  const { error } = await client
+    .from('water_goals')
+    .upsert(
+      { local_date: '2026-11-01', goal_ml: 2000, single_day: false },
+      { onConflict: 'user_id,local_date,single_day' }
+    );
+  if (error) {
+    throw error;
+  }
+}
+
 test.beforeEach(async () => {
   await clearWaterForStoryDay();
+  await seedStoryGoal();
 });
 
 test.afterAll(async () => {
@@ -120,9 +153,16 @@ test.describe('Add water to today', () => {
       0
     );
 
+    await expect(page.getByRole('list', { name: 'Water entries' })).toHaveCount(
+      0
+    );
+
     await page.getByRole('button', { name: '2 dl', exact: true }).click();
     await expect(page.getByText('0.2 L', { exact: true })).toBeVisible();
     await expect(page.getByText('0 L', { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole('list', { name: 'Water entries' }).getByRole('listitem')
+    ).toHaveText(['200 ml']);
 
     await page.reload();
     await expect(
@@ -130,6 +170,9 @@ test.describe('Add water to today', () => {
     ).toBeVisible();
     await expect(page.getByText('0.2 L', { exact: true })).toBeVisible();
     await expect(page.getByText('0 L', { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole('list', { name: 'Water entries' }).getByRole('listitem')
+    ).toHaveText(['200 ml']);
   });
 
   test('1, 2, 3, and 4 dl add 100, 200, 300, and 400 ml and keep 1 L after reload', async ({
@@ -153,6 +196,9 @@ test.describe('Add water to today', () => {
 
     await page.getByRole('button', { name: '1 dl', exact: true }).click();
     await expect(page.getByText('0.1 L', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('list', { name: 'Water entries' }).getByRole('listitem')
+    ).toHaveText(['100 ml']);
 
     await page.getByRole('button', { name: '2 dl', exact: true }).click();
     await expect(page.getByText('0.3 L', { exact: true })).toBeVisible();
@@ -162,6 +208,9 @@ test.describe('Add water to today', () => {
 
     await page.getByRole('button', { name: '4 dl', exact: true }).click();
     await expect(page.getByText('1 L', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('list', { name: 'Water entries' }).getByRole('listitem')
+    ).toHaveText(['100 ml', '200 ml', '300 ml', '400 ml']);
 
     await page.reload();
     await expect(
@@ -169,6 +218,9 @@ test.describe('Add water to today', () => {
     ).toBeVisible();
     await expect(page.getByText('1 L', { exact: true })).toBeVisible();
     await expect(page.getByText('0 L', { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole('list', { name: 'Water entries' }).getByRole('listitem')
+    ).toHaveText(['100 ml', '200 ml', '300 ml', '400 ml']);
   });
 });
 
