@@ -231,6 +231,7 @@ describe('App', () => {
       { id: 'entry-500', amount_ml: 500, local_date: '2026-11-20' },
       { id: 'other-day', amount_ml: 999, local_date: '2026-11-21' },
     ]);
+    db.seedGoal('2026-11-01');
     auth.getSession.mockResolvedValue({
       data: { session: { user } },
       error: null,
