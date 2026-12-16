@@ -146,6 +146,59 @@ async function signInTestUser(
   return { client, userId: data.user.id };
 }
 
+type DbQueryPayload<T> = {
+  rows?: T[];
+};
+
+function parseDbQueryOutput<T>(stdout: string, stderr: string): T[] {
+  const chunks = [stdout, stderr].map((value) => value.trim()).filter(Boolean);
+  const parseErrors: string[] = [];
+
+  for (const chunk of chunks) {
+    const jsonText = extractJsonObject(chunk);
+    if (!jsonText) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(jsonText) as DbQueryPayload<T>;
+      if (Array.isArray(parsed.rows)) {
+        return parsed.rows;
+      }
+    } catch (err) {
+      parseErrors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  const details = [stdout.trim(), stderr.trim(), ...parseErrors]
+    .filter(Boolean)
+    .join('\n');
+  throw new Error(
+    `Could not read rows from supabase db query.${details ? `\n${details}` : ''}`
+  );
+}
+
+function queryLocalDatabase<T>(sql: string): T[] {
+  const result = spawnSync(
+    'npx',
+    ['supabase', 'db', 'query', '--output-format', 'json', sql],
+    { encoding: 'utf-8', timeout: 20_000 }
+  );
+
+  if (result.error) {
+    throw new Error(
+      `Failed to run supabase db query. Start local Supabase with \`npm run db:start\`.\n${result.error.message}`
+    );
+  }
+
+  if (result.status !== 0) {
+    throw new Error(
+      `supabase db query exited ${result.status}. Start local Supabase with \`npm run db:start\`.\n${result.stderr || result.stdout}`
+    );
+  }
+
+  return parseDbQueryOutput<T>(result.stdout ?? '', result.stderr ?? '');
+}
+
 describe('Supabase Local Database Integration', () => {
   it('connects to local Auth and PostgREST', async () => {
     const { url, anonKey } = getSupabaseCredentials();
@@ -1103,4 +1156,405 @@ describe('water_goals per-day rows, resolution, and RLS (ARK-49)', () => {
       { localDate: '2026-11-20', goalMl: 3000, singleDay: false },
     ]);
   });
+});
+
+describe('weight_entries table, RLS, and grants (ARK-51)', () => {
+  const TEST_PASSWORD = 'Arki-test-password-123!';
+  const LOCAL_DATE = '2026-12-16';
+  let anonClient: SupabaseClient<Database>;
+  let userAClient: SupabaseClient<Database>;
+  let userBClient: SupabaseClient<Database>;
+  let userAId: string;
+  let userBId: string;
+
+  function weights(client: SupabaseClient<Database>) {
+    return client.from('weight_entries');
+  }
+
+  beforeAll(async () => {
+    const { url, anonKey } = getSupabaseCredentials();
+    anonClient = createTestClient(url, anonKey);
+
+    const userA = await signInTestUser(
+      url,
+      anonKey,
+      'test@example.com',
+      TEST_PASSWORD
+    );
+    userAClient = userA.client;
+    userAId = userA.userId;
+
+    const userB = await signInTestUser(
+      url,
+      anonKey,
+      'other@example.com',
+      TEST_PASSWORD
+    );
+    userBClient = userB.client;
+    userBId = userB.userId;
+  });
+
+  afterEach(async () => {
+    for (const client of [userAClient, userBClient]) {
+      if (!client) {
+        continue;
+      }
+      const { error } = await weights(client)
+        .delete()
+        .gte('local_date', '1900-01-01');
+      if (error && error.code !== 'PGRST205') {
+        throw error;
+      }
+    }
+  });
+
+  afterAll(async () => {
+    await userAClient?.auth.signOut({ scope: 'local' });
+    await userBClient?.auth.signOut({ scope: 'local' });
+  });
+
+  it('replaces one daily weight on upsert and deletes that row', async () => {
+    const { error: firstError } = await weights(userAClient).upsert(
+      { local_date: LOCAL_DATE, weight_grams: 72400 },
+      { onConflict: 'user_id,local_date' }
+    );
+    expect(firstError).toBeNull();
+
+    const { error: secondError } = await weights(userAClient).upsert(
+      { local_date: LOCAL_DATE, weight_grams: 72600 },
+      { onConflict: 'user_id,local_date' }
+    );
+    expect(secondError).toBeNull();
+
+    const { error: otherDayError } = await weights(userAClient).insert({
+      local_date: '2026-12-15',
+      weight_grams: 71000,
+    });
+    expect(otherDayError).toBeNull();
+
+    const { data: sameDay, error: sameDayError } = await weights(userAClient)
+      .select('user_id, local_date, weight_grams')
+      .eq('local_date', LOCAL_DATE);
+    expect(sameDayError).toBeNull();
+    expect(sameDay).toEqual([
+      {
+        user_id: userAId,
+        local_date: LOCAL_DATE,
+        weight_grams: 72600,
+      },
+    ]);
+
+    const { data: deleted, error: deleteError } = await weights(userAClient)
+      .delete()
+      .eq('local_date', LOCAL_DATE)
+      .select('local_date, weight_grams');
+    expect(deleteError).toBeNull();
+    expect(deleted).toEqual([{ local_date: LOCAL_DATE, weight_grams: 72600 }]);
+
+    const { data: remaining, error: remainingError } = await weights(
+      userAClient
+    )
+      .select('local_date, weight_grams')
+      .order('local_date');
+    expect(remainingError).toBeNull();
+    expect(remaining).toEqual([
+      { local_date: '2026-12-15', weight_grams: 71000 },
+    ]);
+  });
+
+  it('rejects a second insert for the same user and local_date', async () => {
+    const { error: firstError } = await weights(userAClient).insert({
+      local_date: LOCAL_DATE,
+      weight_grams: 72400,
+    });
+    expect(firstError).toBeNull();
+
+    const { error: duplicateError } = await weights(userAClient).insert({
+      local_date: LOCAL_DATE,
+      weight_grams: 72600,
+    });
+    expect(duplicateError?.code).toBe('23505');
+
+    const { data: rows, error: readError } = await weights(userAClient)
+      .select('local_date, weight_grams')
+      .eq('local_date', LOCAL_DATE);
+    expect(readError).toBeNull();
+    expect(rows).toEqual([{ local_date: LOCAL_DATE, weight_grams: 72400 }]);
+  });
+
+  it('prevents User B and anonymous callers from reading or writing User A weight entries', async () => {
+    const { error: insertError } = await weights(userAClient).insert({
+      local_date: LOCAL_DATE,
+      weight_grams: 72400,
+    });
+    expect(insertError).toBeNull();
+
+    const { data: ownerRow, error: ownerError } = await weights(userAClient)
+      .select('user_id, local_date, weight_grams')
+      .eq('local_date', LOCAL_DATE)
+      .single();
+    expect(ownerError).toBeNull();
+    expect(ownerRow).toEqual({
+      user_id: userAId,
+      local_date: LOCAL_DATE,
+      weight_grams: 72400,
+    });
+
+    const { data: anonRead, error: anonReadError } = await weights(anonClient)
+      .select('*')
+      .eq('local_date', LOCAL_DATE);
+    expect(anonReadError?.code).toBe('42501');
+    expect(anonReadError?.message).toMatch(/permission denied/i);
+    expect(anonRead).toBeNull();
+
+    const { data: anonInsert, error: anonInsertError } = await weights(
+      anonClient
+    )
+      .insert({ local_date: '2026-12-15', weight_grams: 80000 })
+      .select();
+    expect(anonInsertError?.code).toBe('42501');
+    expect(anonInsertError?.message).toMatch(/permission denied/i);
+    expect(anonInsert).toBeNull();
+
+    const { data: anonUpdate, error: anonUpdateError } = await weights(
+      anonClient
+    )
+      .update({ weight_grams: 80000 })
+      .eq('local_date', LOCAL_DATE)
+      .select();
+    expect(anonUpdateError?.code).toBe('42501');
+    expect(anonUpdateError?.message).toMatch(/permission denied/i);
+    expect(anonUpdate).toBeNull();
+
+    const { data: anonDelete, error: anonDeleteError } = await weights(
+      anonClient
+    )
+      .delete()
+      .eq('local_date', LOCAL_DATE)
+      .select();
+    expect(anonDeleteError?.code).toBe('42501');
+    expect(anonDeleteError?.message).toMatch(/permission denied/i);
+    expect(anonDelete).toBeNull();
+
+    const { data: userBRead, error: userBReadError } = await weights(
+      userBClient
+    )
+      .select('*')
+      .eq('user_id', userAId);
+    expect(userBReadError).toBeNull();
+    expect(userBRead).toEqual([]);
+
+    const { error: spoofInsertError } = await weights(userBClient).insert({
+      user_id: userAId,
+      local_date: '2026-12-15',
+      weight_grams: 80000,
+    });
+    expect(spoofInsertError?.code).toBe('42501');
+    expect(spoofInsertError?.message).toMatch(/row-level security/i);
+
+    const { error: spoofUpsertError } = await weights(userBClient).upsert(
+      {
+        user_id: userAId,
+        local_date: LOCAL_DATE,
+        weight_grams: 80000,
+      },
+      { onConflict: 'user_id,local_date' }
+    );
+    expect(spoofUpsertError?.code).toBe('42501');
+    expect(spoofUpsertError?.message).toMatch(/row-level security/i);
+
+    const { data: userBUpdate, error: userBUpdateError } = await weights(
+      userBClient
+    )
+      .update({ weight_grams: 80000 })
+      .eq('local_date', LOCAL_DATE)
+      .select();
+    expect(userBUpdateError).toBeNull();
+    expect(userBUpdate).toEqual([]);
+
+    const { data: userBDelete, error: userBDeleteError } = await weights(
+      userBClient
+    )
+      .delete()
+      .eq('local_date', LOCAL_DATE)
+      .select();
+    expect(userBDeleteError).toBeNull();
+    expect(userBDelete).toEqual([]);
+
+    const { data: reassigned, error: reassignError } = await weights(
+      userAClient
+    )
+      .update({ user_id: userBId })
+      .eq('local_date', LOCAL_DATE)
+      .select('user_id, local_date, weight_grams');
+    expect(reassignError !== null || reassigned?.length === 0).toBe(true);
+
+    const { data: stillOwner, error: stillOwnerError } = await weights(
+      userAClient
+    )
+      .select('user_id, local_date, weight_grams')
+      .eq('local_date', LOCAL_DATE)
+      .single();
+    expect(stillOwnerError).toBeNull();
+    expect(stillOwner).toEqual({
+      user_id: userAId,
+      local_date: LOCAL_DATE,
+      weight_grams: 72400,
+    });
+
+    const { error: userBOwnError } = await weights(userBClient).insert({
+      local_date: LOCAL_DATE,
+      weight_grams: 68000,
+    });
+    expect(userBOwnError).toBeNull();
+
+    const { data: userARows, error: userARowsError } = await weights(
+      userAClient
+    )
+      .select('user_id, local_date, weight_grams')
+      .order('local_date');
+    expect(userARowsError).toBeNull();
+    expect(userARows).toEqual([
+      {
+        user_id: userAId,
+        local_date: LOCAL_DATE,
+        weight_grams: 72400,
+      },
+    ]);
+
+    const { data: userBRows, error: userBRowsError } = await weights(
+      userBClient
+    )
+      .select('user_id, local_date, weight_grams')
+      .order('local_date');
+    expect(userBRowsError).toBeNull();
+    expect(userBRows).toEqual([
+      {
+        user_id: userBId,
+        local_date: LOCAL_DATE,
+        weight_grams: 68000,
+      },
+    ]);
+  });
+
+  it('rejects weight_grams outside 10000..500000 and accepts both boundaries', async () => {
+    for (const invalid of [9999, 0, -500, 500001]) {
+      const { error } = await weights(userAClient).insert({
+        local_date: LOCAL_DATE,
+        weight_grams: invalid,
+      });
+      expect(error?.code).toBe('23514');
+    }
+
+    const { error: lowError } = await weights(userAClient).insert({
+      local_date: '2026-12-15',
+      weight_grams: 10000,
+    });
+    expect(lowError).toBeNull();
+
+    const { error: highError } = await weights(userAClient).insert({
+      local_date: '2026-12-17',
+      weight_grams: 500000,
+    });
+    expect(highError).toBeNull();
+
+    const { data: stored, error: readError } = await weights(userAClient)
+      .select('local_date, weight_grams')
+      .order('local_date');
+    expect(readError).toBeNull();
+    expect(stored).toEqual([
+      { local_date: '2026-12-15', weight_grams: 10000 },
+      { local_date: '2026-12-17', weight_grams: 500000 },
+    ]);
+
+    const { error: updateError } = await weights(userAClient)
+      .update({ weight_grams: 9999 })
+      .eq('local_date', '2026-12-15');
+    expect(updateError?.code).toBe('23514');
+
+    const { data: unchanged, error: unchangedError } = await weights(
+      userAClient
+    )
+      .select('weight_grams')
+      .eq('local_date', '2026-12-15')
+      .single();
+    expect(unchangedError).toBeNull();
+    expect(unchanged).toEqual({ weight_grams: 10000 });
+  });
+
+  it('requires explicit local_date and keeps it when logged_at falls on another UTC day', async () => {
+    const { error: missingDateError } = await weights(userAClient).insert({
+      weight_grams: 72400,
+    } as never);
+    expect(missingDateError?.code).toBe('23502');
+
+    for (const invalidDate of ['not-a-date', '2026-13-40', '']) {
+      const { error } = await weights(userAClient).insert({
+        local_date: invalidDate,
+        weight_grams: 72400,
+      });
+      expect(['22007', '22008']).toContain(error?.code);
+    }
+
+    const { data: inserted, error: insertError } = await weights(userAClient)
+      .insert({
+        local_date: LOCAL_DATE,
+        weight_grams: 72400,
+        logged_at: '2026-12-17T00:30:00Z',
+      })
+      .select('local_date, weight_grams, logged_at')
+      .single();
+    expect(insertError).toBeNull();
+    expect(inserted?.local_date).toBe(LOCAL_DATE);
+    expect(inserted?.weight_grams).toBe(72400);
+    expect(inserted?.logged_at.startsWith('2026-12-17T00:30:00')).toBe(true);
+  });
+
+  it('grants authenticated select, insert, update, and delete and grants anon nothing', () => {
+    const grants = queryLocalDatabase<{
+      grantee: string;
+      privilege_type: string;
+    }>(
+      `select grantee, privilege_type
+       from information_schema.role_table_grants
+       where table_schema = 'public'
+         and table_name = 'weight_entries'
+         and grantee in ('authenticated', 'anon')
+       order by grantee, privilege_type`
+    );
+
+    expect(
+      grants
+        .filter((grant) => grant.grantee === 'authenticated')
+        .map((grant) => grant.privilege_type)
+    ).toEqual(['DELETE', 'INSERT', 'SELECT', 'UPDATE']);
+    expect(grants.filter((grant) => grant.grantee === 'anon')).toEqual([]);
+  }, 20_000);
+
+  it('enables RLS and does not install a weight function or trigger', () => {
+    const tables = queryLocalDatabase<{
+      rls_enabled: boolean;
+      user_triggers: number;
+    }>(
+      `select c.relrowsecurity as rls_enabled,
+              (select count(*)::int
+                 from pg_trigger t
+                where t.tgrelid = c.oid
+                  and not t.tgisinternal) as user_triggers
+         from pg_class c
+         join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public'
+          and c.relname = 'weight_entries'`
+    );
+    expect(tables).toEqual([{ rls_enabled: true, user_triggers: 0 }]);
+
+    const functions = queryLocalDatabase<{ weight_functions: number }>(
+      `select count(*)::int as weight_functions
+         from pg_proc p
+         join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public'
+          and p.prosrc ilike '%weight_entries%'`
+    );
+    expect(functions).toEqual([{ weight_functions: 0 }]);
+  }, 20_000);
 });
