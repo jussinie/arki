@@ -562,4 +562,59 @@ describe('WeightTracker', () => {
     fireEvent.click(screen.getByRole('button', { name: /12 Dec 2026/ }));
     expect(onSelectDate).toHaveBeenCalledWith('2026-12-12');
   });
+
+  it('keeps 7-day lookback from days outside the 30-day slice and hides older rows', async () => {
+    db.entries.push(
+      {
+        user_id: 'user-1',
+        local_date: '2026-10-01',
+        weight_grams: 74000,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-15',
+        weight_grams: 75000,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-11-17',
+        weight_grams: 73000,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-16',
+        weight_grams: 72000,
+      }
+    );
+    renderTracker();
+
+    const history = await screen.findByRole('list', { name: 'Weight history' });
+    expect(history).toHaveTextContent('7d avg 74.0 kg');
+    expect(history).not.toHaveTextContent('1 Oct 2026');
+    expect(history).not.toHaveTextContent('15 Nov 2026');
+    expect(
+      screen.getByRole('button', { name: /17 Nov 2026/ })
+    ).toHaveTextContent('7d avg 74.0 kg');
+
+    fireEvent.click(screen.getByRole('button', { name: '90 days' }));
+    expect(screen.getByRole('button', { name: '90 days' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(
+      screen.getByRole('list', { name: 'Weight history' })
+    ).toHaveTextContent('1 Oct 2026');
+    expect(
+      screen.getByRole('button', { name: /15 Nov 2026/ })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(
+      screen.getByRole('button', { name: /1 Oct 2026/ })
+    ).toBeInTheDocument();
+  });
 });

@@ -288,6 +288,7 @@ test.describe('Log and update daily weight', () => {
     );
     await expect(page.getByText('Latest 72.0 kg')).toBeVisible();
     await expect(page.getByText('7-day average 72.2 kg')).toBeVisible();
+    await expect(page.getByText('Trend \u22120.8 kg')).toBeVisible();
     await expect(
       page.getByRole('img', {
         name: 'Weight trend chart for 30 days showing 3 entries, latest 7-day average 72.2 kg',
@@ -318,6 +319,7 @@ test.describe('Log and update daily weight', () => {
     );
     await expect(history.locator('time')).toHaveCount(4);
     await expect(history.getByText(/1 Oct 2026/)).toBeVisible();
+    await expect(page.getByText('Trend \u22121.8 kg')).toBeVisible();
     await expect(
       page.getByRole('img', {
         name: 'Weight trend chart for 90 days showing 4 entries, latest 7-day average 72.2 kg',

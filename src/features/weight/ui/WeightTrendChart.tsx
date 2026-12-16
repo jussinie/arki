@@ -131,7 +131,7 @@ export function WeightTrendChart({
         <div className="weight-trend__summary">
           <p>Latest {formatWeightKg(latest.weightGrams)} kg</p>
           <p>7-day average {formatWeightKg(latest.rollingAverageGrams)} kg</p>
-          {change !== null ? <p>{formatWeightDeltaKg(change)}</p> : null}
+          {change !== null ? <p>Trend {formatWeightDeltaKg(change)}</p> : null}
         </div>
       ) : (
         <p className="weight-trend__empty">{emptyMessage}</p>
@@ -154,7 +154,7 @@ export function WeightTrendChart({
             y={PAD.top + 4}
             fill="currentColor"
           >
-            {formatWeightKg(geometry.yMax)}
+            {formatWeightKg(geometry.yMax)} kg
           </text>
           <text
             className="weight-trend__axis"
@@ -162,7 +162,7 @@ export function WeightTrendChart({
             y={CHART_HEIGHT - PAD.bottom}
             fill="currentColor"
           >
-            {formatWeightKg(geometry.yMin)}
+            {formatWeightKg(geometry.yMin)} kg
           </text>
           <polyline
             className="weight-trend__line"
