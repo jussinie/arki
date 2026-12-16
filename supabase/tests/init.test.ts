@@ -150,19 +150,80 @@ type DbQueryPayload<T> = {
   rows?: T[];
 };
 
+function extractFirstJsonValue(text: string): unknown | undefined {
+  const arrayStart = text.indexOf('[');
+  const objectStart = text.indexOf('{');
+  const start =
+    arrayStart === -1
+      ? objectStart
+      : objectStart === -1
+        ? arrayStart
+        : Math.min(arrayStart, objectStart);
+  if (start === -1) {
+    return undefined;
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === '\\') {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (char === '{' || char === '[') {
+      depth += 1;
+      continue;
+    }
+
+    if (char === '}' || char === ']') {
+      depth -= 1;
+      if (depth === 0) {
+        return JSON.parse(text.slice(start, index + 1)) as unknown;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+function rowsFromQueryValue<T>(value: unknown): T[] | undefined {
+  if (Array.isArray(value)) {
+    return value as T[];
+  }
+  if (
+    value !== null &&
+    typeof value === 'object' &&
+    Array.isArray((value as DbQueryPayload<T>).rows)
+  ) {
+    return (value as DbQueryPayload<T>).rows;
+  }
+  return undefined;
+}
+
 function parseDbQueryOutput<T>(stdout: string, stderr: string): T[] {
   const chunks = [stdout, stderr].map((value) => value.trim()).filter(Boolean);
   const parseErrors: string[] = [];
 
   for (const chunk of chunks) {
-    const jsonText = extractJsonObject(chunk);
-    if (!jsonText) {
-      continue;
-    }
     try {
-      const parsed = JSON.parse(jsonText) as DbQueryPayload<T>;
-      if (Array.isArray(parsed.rows)) {
-        return parsed.rows;
+      const rows = rowsFromQueryValue<T>(extractFirstJsonValue(chunk));
+      if (rows !== undefined) {
+        return rows;
       }
     } catch (err) {
       parseErrors.push(err instanceof Error ? err.message : String(err));
@@ -180,7 +241,16 @@ function parseDbQueryOutput<T>(stdout: string, stderr: string): T[] {
 function queryLocalDatabase<T>(sql: string): T[] {
   const result = spawnSync(
     'npx',
-    ['supabase', 'db', 'query', '--output-format', 'json', sql],
+    [
+      'supabase',
+      '--agent',
+      'no',
+      'db',
+      'query',
+      '--output-format',
+      'json',
+      sql,
+    ],
     { encoding: 'utf-8', timeout: 20_000 }
   );
 
