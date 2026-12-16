@@ -1,12 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import {
   WEIGHT_RANGE_MESSAGE,
+  computeWeightTrend,
+  filterTrendByWindow,
   formatWeightInputKg,
   formatWeightKg,
   parseWeightKgInput,
   weightEntryOnLocalDate,
 } from '../model';
 import { useDeleteWeight, useSaveWeight, useWeightEntries } from '../api';
+import { WeightHistoryList } from './WeightHistoryList';
+import { WeightTrendChart, type WeightTimeframe } from './WeightTrendChart';
 import './WeightTracker.css';
 
 const SAVE_WEIGHT_ERROR = 'Could not save weight. Try again.';
@@ -14,6 +18,8 @@ const REMOVE_WEIGHT_ERROR = 'Could not remove weight. Try again.';
 
 type WeightTrackerProps = {
   localDate: string;
+  today: string;
+  onSelectDate: (localDate: string) => void;
 };
 
 type WeightFormProps = {
@@ -100,10 +106,15 @@ function WeightForm({
  * Daily weigh-in card (ARK-52, ARK-53): one stored weight per local calendar
  * day, updated in place or removed without a page reload.
  */
-export function WeightTracker({ localDate }: WeightTrackerProps) {
+export function WeightTracker({
+  localDate,
+  today,
+  onSelectDate,
+}: WeightTrackerProps) {
   const entries = useWeightEntries();
   const saveWeight = useSaveWeight();
   const deleteWeight = useDeleteWeight();
+  const [timeframe, setTimeframe] = useState<WeightTimeframe>(30);
 
   const savedEntry =
     entries.data === undefined
@@ -111,6 +122,13 @@ export function WeightTracker({ localDate }: WeightTrackerProps) {
       : weightEntryOnLocalDate(entries.data, localDate);
   const savedInput =
     savedEntry === undefined ? '' : formatWeightInputKg(savedEntry.weightGrams);
+  const trendPoints =
+    entries.data === undefined ? [] : computeWeightTrend(entries.data);
+  const visiblePoints = filterTrendByWindow(
+    trendPoints,
+    today,
+    timeframe === 'all' ? 'all' : timeframe
+  );
 
   if (entries.isPending) {
     return (
@@ -137,32 +155,45 @@ export function WeightTracker({ localDate }: WeightTrackerProps) {
   }
 
   return (
-    <section className="weight-tracker" aria-labelledby="weight-heading">
-      <h3 id="weight-heading" className="weight-tracker__heading">
-        Daily weigh-in
-      </h3>
-      <p className="weight-tracker__value">
-        {savedEntry
-          ? `${formatWeightKg(savedEntry.weightGrams)} kg`
-          : 'No weight logged for this day'}
-      </p>
-      <WeightForm
-        key={`${localDate}:${savedInput}`}
-        savedInput={savedInput}
-        hasEntry={savedEntry !== undefined}
-        saveError={saveWeight.isError}
-        removeError={deleteWeight.isError}
-        busy={saveWeight.isPending || deleteWeight.isPending}
-        onSave={(weightGrams) => {
-          saveWeight.mutate({
-            localDate,
-            weightGrams,
-          });
-        }}
-        onRemove={() => {
-          deleteWeight.mutate(localDate);
-        }}
+    <>
+      <section className="weight-tracker" aria-labelledby="weight-heading">
+        <h3 id="weight-heading" className="weight-tracker__heading">
+          Daily weigh-in
+        </h3>
+        <p className="weight-tracker__value">
+          {savedEntry
+            ? `${formatWeightKg(savedEntry.weightGrams)} kg`
+            : 'No weight logged for this day'}
+        </p>
+        <WeightForm
+          key={`${localDate}:${savedInput}`}
+          savedInput={savedInput}
+          hasEntry={savedEntry !== undefined}
+          saveError={saveWeight.isError}
+          removeError={deleteWeight.isError}
+          busy={saveWeight.isPending || deleteWeight.isPending}
+          onSave={(weightGrams) => {
+            saveWeight.mutate({
+              localDate,
+              weightGrams,
+            });
+          }}
+          onRemove={() => {
+            deleteWeight.mutate(localDate);
+          }}
+        />
+      </section>
+      <WeightTrendChart
+        points={visiblePoints}
+        allEntryCount={trendPoints.length}
+        timeframe={timeframe}
+        onTimeframeChange={setTimeframe}
       />
-    </section>
+      <WeightHistoryList
+        points={visiblePoints}
+        selectedDate={localDate}
+        onSelectDate={onSelectDate}
+      />
+    </>
   );
 }

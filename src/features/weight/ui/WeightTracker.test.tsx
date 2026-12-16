@@ -197,7 +197,14 @@ function renderTracker(localDate = '2026-12-16') {
     );
   }
 
-  return render(<WeightTracker localDate={localDate} />, { wrapper: Wrapper });
+  return render(
+    <WeightTracker
+      localDate={localDate}
+      today="2026-12-16"
+      onSelectDate={() => undefined}
+    />,
+    { wrapper: Wrapper }
+  );
 }
 
 beforeEach(() => {
@@ -223,7 +230,9 @@ describe('WeightTracker', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save weight' }));
 
-    expect(await screen.findByText('72.4 kg')).toBeInTheDocument();
+    expect(
+      await screen.findByText('72.4 kg', { selector: '.weight-tracker__value' })
+    ).toBeInTheDocument();
     expect(
       screen.queryByText('No weight logged for this day')
     ).not.toBeInTheDocument();
@@ -247,7 +256,9 @@ describe('WeightTracker', () => {
     });
     renderTracker();
 
-    expect(await screen.findByText('72.4 kg')).toBeInTheDocument();
+    expect(
+      await screen.findByText('72.4 kg', { selector: '.weight-tracker__value' })
+    ).toBeInTheDocument();
     expect(screen.getByLabelText('Weight (kg)')).toHaveValue('72.4');
     expect(
       screen.getByRole('button', { name: 'Update weight' })
@@ -258,7 +269,9 @@ describe('WeightTracker', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Update weight' }));
 
-    expect(await screen.findByText('72.6 kg')).toBeInTheDocument();
+    expect(
+      await screen.findByText('72.6 kg', { selector: '.weight-tracker__value' })
+    ).toBeInTheDocument();
     expect(db.entries).toEqual([
       {
         user_id: 'user-1',
@@ -276,7 +289,9 @@ describe('WeightTracker', () => {
     });
     renderTracker();
 
-    expect(await screen.findByText('72.5 kg')).toBeInTheDocument();
+    expect(
+      await screen.findByText('72.5 kg', { selector: '.weight-tracker__value' })
+    ).toBeInTheDocument();
     expect(screen.getByLabelText('Weight (kg)')).toHaveValue('72.45');
   });
 
@@ -299,14 +314,29 @@ describe('WeightTracker', () => {
         </QueryClientProvider>
       );
     }
-    const { rerender } = render(<WeightTracker localDate="2026-12-16" />, {
-      wrapper: Wrapper,
-    });
+    const { rerender } = render(
+      <WeightTracker
+        localDate="2026-12-16"
+        today="2026-12-16"
+        onSelectDate={() => undefined}
+      />,
+      {
+        wrapper: Wrapper,
+      }
+    );
 
-    expect(await screen.findByText('72.4 kg')).toBeInTheDocument();
+    expect(
+      await screen.findByText('72.4 kg', { selector: '.weight-tracker__value' })
+    ).toBeInTheDocument();
     expect(screen.getByLabelText('Weight (kg)')).toHaveValue('72.4');
 
-    rerender(<WeightTracker localDate="2026-12-15" />);
+    rerender(
+      <WeightTracker
+        localDate="2026-12-15"
+        today="2026-12-16"
+        onSelectDate={() => undefined}
+      />
+    );
 
     expect(
       await screen.findByText('No weight logged for this day')
@@ -326,7 +356,9 @@ describe('WeightTracker', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save weight' }));
 
-    expect(await screen.findByText('71.8 kg')).toBeInTheDocument();
+    expect(
+      await screen.findByText('71.8 kg', { selector: '.weight-tracker__value' })
+    ).toBeInTheDocument();
     expect(db.upserts).toEqual([
       {
         user_id: 'user-1',
@@ -414,7 +446,9 @@ describe('WeightTracker', () => {
     );
     renderTracker();
 
-    expect(await screen.findByText('72.4 kg')).toBeInTheDocument();
+    expect(
+      await screen.findByText('72.4 kg', { selector: '.weight-tracker__value' })
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Remove weight' }));
 
     expect(
@@ -446,7 +480,9 @@ describe('WeightTracker', () => {
       weight_grams: 72400,
     });
     renderTracker();
-    expect(await screen.findByText('72.4 kg')).toBeInTheDocument();
+    expect(
+      await screen.findByText('72.4 kg', { selector: '.weight-tracker__value' })
+    ).toBeInTheDocument();
     db.setWriteError(new Error('network down'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove weight' }));
@@ -454,9 +490,76 @@ describe('WeightTracker', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not remove weight. Try again.'
     );
-    expect(await screen.findByText('72.4 kg')).toBeInTheDocument();
+    expect(
+      await screen.findByText('72.4 kg', { selector: '.weight-tracker__value' })
+    ).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Remove weight' })
     ).toBeInTheDocument();
+  });
+
+  it('shows the empty trend prompt and then a single-entry hint after saving', async () => {
+    renderTracker();
+    expect(
+      await screen.findByText(
+        'Log your first weight to start seeing your trend.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '30 days' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+
+    fireEvent.change(screen.getByLabelText('Weight (kg)'), {
+      target: { value: '72.0' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save weight' }));
+
+    expect(
+      await screen.findByText('Log one more day to see your 7-day trend line.')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('list', { name: 'Weight history' })
+    ).toBeInTheDocument();
+  });
+
+  it('selects a past day from the history list', async () => {
+    const onSelectDate = vi.fn();
+    db.entries.push(
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-12',
+        weight_grams: 72400,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-16',
+        weight_grams: 72000,
+      }
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        mutations: { retry: false },
+        queries: { retry: false },
+      },
+    });
+    render(
+      <WeightTracker
+        localDate="2026-12-16"
+        today="2026-12-16"
+        onSelectDate={onSelectDate}
+      />,
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={queryClient}>
+            {children}
+          </QueryClientProvider>
+        ),
+      }
+    );
+
+    expect(await screen.findByText('Latest 72.0 kg')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /12 Dec 2026/ }));
+    expect(onSelectDate).toHaveBeenCalledWith('2026-12-12');
   });
 });

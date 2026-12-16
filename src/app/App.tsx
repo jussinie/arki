@@ -126,7 +126,11 @@ function SessionView({
             today={today}
             onChange={onDateChange}
           />
-          <WeightTracker localDate={localDate} />
+          <WeightTracker
+            localDate={localDate}
+            today={today}
+            onSelectDate={onDateChange}
+          />
         </main>
       ) : (
         <main className="today">

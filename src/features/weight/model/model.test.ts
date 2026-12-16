@@ -166,7 +166,9 @@ describe('formatWeightKg', () => {
           const stored = { weightGrams };
           const formatted = formatWeightKg(stored.weightGrams);
           expect(stored.weightGrams).toBe(weightGrams);
-          expect(formatted).toBe((Math.round(weightGrams / 100) / 10).toFixed(1));
+          expect(formatted).toBe(
+            (Math.round(weightGrams / 100) / 10).toFixed(1)
+          );
         }
       )
     );

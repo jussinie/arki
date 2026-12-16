@@ -804,7 +804,9 @@ describe('app navigation', () => {
     window.history.replaceState(null, '', '/weight');
     render(<App localDate="2026-12-16" />);
 
-    expect(await screen.findByText('72.4 kg')).toBeInTheDocument();
+    expect(
+      await screen.findByText('72.4 kg', { selector: '.weight-tracker__value' })
+    ).toBeInTheDocument();
     expect(screen.getByLabelText('Weight (kg)')).toHaveValue('72.4');
     expect(
       screen.getByRole('button', { name: 'Update weight' })
