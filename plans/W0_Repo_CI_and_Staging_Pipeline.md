@@ -286,7 +286,7 @@ Create `.dependency-cruiser.cjs` with these exact 4 `forbidden` rules (matching 
 
 ## Required GitHub Secrets for Staging Deployment
 
-> **Superseded (ARK-37):** Arki now deploys from `main` to a single cloud Supabase project and the Cloudflare Pages production branch, and the deploy job also requires `SUPABASE_PROJECT_ID`, `SUPABASE_ACCESS_TOKEN`, and `SUPABASE_DB_PASSWORD`. See [`README.md`](../README.md#cicd) for the current secrets and setup.
+> **Superseded (ARK-37):** Arki now deploys from `main` to a single cloud Supabase project and the Cloudflare Pages production branch, and the deploy job also requires `SUPABASE_PROJECT_ID`, `SUPABASE_DB_PASSWORD`, and `SUPABASE_POOLER_HOST` (Session Pooler IPv4 host on port 5432). See [`README.md`](../README.md#cicd) for the current secrets and setup.
 
 | Secret / Variable               | Purpose                                                      |
 | ------------------------------- | ------------------------------------------------------------ |
