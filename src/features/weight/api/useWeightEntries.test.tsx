@@ -3,8 +3,10 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  deleteWeightEntry,
   listWeightEntries,
   saveWeightEntry,
+  useDeleteWeight,
   useSaveWeight,
   useWeightEntries,
 } from './index';
@@ -27,6 +29,7 @@ const db = vi.hoisted(() => {
   let writeGate: Promise<void> = Promise.resolve();
   let releaseWrites: (() => void) | null = null;
   const upserts: Array<WeightRow> = [];
+  const deletes: Array<{ user_id: string; local_date: string }> = [];
 
   const rowKey = (row: Pick<WeightRow, 'user_id' | 'local_date'>) =>
     `${row.user_id}:${row.local_date}`;
@@ -85,6 +88,29 @@ const db = vi.hoisted(() => {
           }),
         };
       },
+      delete: () => ({
+        eq: (column: string, userId: string) => {
+          if (column !== 'user_id') {
+            throw new Error(`Unexpected delete filter ${column}`);
+          }
+          return {
+            eq: async (column2: string, localDate: string) => {
+              if (column2 !== 'local_date') {
+                throw new Error(`Unexpected delete filter ${column2}`);
+              }
+              deletes.push({ user_id: userId, local_date: localDate });
+              await writeGate;
+              if (writeError) return { error: writeError };
+              const remaining = entries.filter(
+                (row) => rowKey(row) !== `${userId}:${localDate}`
+              );
+              entries.length = 0;
+              entries.push(...remaining);
+              return { error: null };
+            },
+          };
+        },
+      }),
     };
   });
 
@@ -92,6 +118,7 @@ const db = vi.hoisted(() => {
     from,
     entries,
     upserts,
+    deletes,
     setReadError(error: Error | null) {
       readError = error;
     },
@@ -111,6 +138,7 @@ const db = vi.hoisted(() => {
     reset() {
       entries.length = 0;
       upserts.length = 0;
+      deletes.length = 0;
       readError = null;
       writeError = null;
       writeGate = Promise.resolve();
@@ -592,5 +620,144 @@ describe('useSaveWeight', () => {
         { localDate: '2026-12-16', weightGrams: 72400 },
       ])
     );
+  });
+});
+
+describe('deleteWeightEntry', () => {
+  it('deletes the row for the given user and local date', async () => {
+    db.entries.push(
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-16',
+        weight_grams: 72400,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-15',
+        weight_grams: 71800,
+      }
+    );
+
+    await deleteWeightEntry('2026-12-16', 'user-1');
+
+    expect(db.entries).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-15',
+        weight_grams: 71800,
+      },
+    ]);
+    expect(db.deletes).toEqual([
+      { user_id: 'user-1', local_date: '2026-12-16' },
+    ]);
+  });
+
+  it('propagates delete errors', async () => {
+    const writeError = new Error('permission denied');
+    db.setWriteError(writeError);
+    await expect(deleteWeightEntry('2026-12-16', 'user-1')).rejects.toBe(
+      writeError
+    );
+  });
+});
+
+describe('useDeleteWeight', () => {
+  it('rejects a delete when the user is signed out before writing', async () => {
+    auth.userId = null;
+    const { result } = renderHook(() => useDeleteWeight(), {
+      wrapper: createWrapper().wrapper,
+    });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync('2026-12-16')).rejects.toThrow(
+        'Not signed in'
+      );
+    });
+    expect(db.from).not.toHaveBeenCalled();
+    expect(db.deletes).toEqual([]);
+  });
+
+  it('removes the row immediately, then restores it when the delete fails', async () => {
+    db.entries.push({
+      user_id: 'user-1',
+      local_date: '2026-12-16',
+      weight_grams: 72400,
+    });
+    const { queryClient, wrapper } = createWrapper();
+    const { result } = renderHook(
+      () => ({ entries: useWeightEntries(), remove: useDeleteWeight() }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.entries.isSuccess).toBe(true));
+    db.setWriteError(new Error('network down'));
+    const releaseWrites = db.holdWrites();
+
+    let deleteResult: Promise<unknown> | undefined;
+    act(() => {
+      deleteResult = result.current.remove
+        .mutateAsync('2026-12-16')
+        .catch((error) => error);
+    });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(['weight-entries', 'user-1'])).toEqual([])
+    );
+
+    releaseWrites();
+    await act(async () => {
+      await deleteResult;
+    });
+
+    await waitFor(() => expect(result.current.remove.isError).toBe(true));
+    expect(queryClient.getQueryData(['weight-entries', 'user-1'])).toEqual([
+      { localDate: '2026-12-16', weightGrams: 72400 },
+    ]);
+    expect(db.entries).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-16',
+        weight_grams: 72400,
+      },
+    ]);
+  });
+
+  it('removes only the deleted date from the cached list', async () => {
+    db.entries.push(
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-15',
+        weight_grams: 71800,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-16',
+        weight_grams: 72400,
+      }
+    );
+    const { queryClient, wrapper } = createWrapper();
+    const { result } = renderHook(
+      () => ({ entries: useWeightEntries(), remove: useDeleteWeight() }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.entries.isSuccess).toBe(true));
+
+    await act(async () => {
+      await result.current.remove.mutateAsync('2026-12-16');
+    });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(['weight-entries', 'user-1'])).toEqual([
+        { localDate: '2026-12-15', weightGrams: 71800 },
+      ])
+    );
+    expect(db.entries).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-15',
+        weight_grams: 71800,
+      },
+    ]);
   });
 });

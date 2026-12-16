@@ -25,6 +25,7 @@ const db = vi.hoisted(() => {
   let readGate: Promise<void> = Promise.resolve();
   let releaseReads: (() => void) | null = null;
   const upserts: Array<WeightRow> = [];
+  const deletes: Array<{ user_id: string; local_date: string }> = [];
 
   const rowKey = (row: Pick<WeightRow, 'user_id' | 'local_date'>) =>
     `${row.user_id}:${row.local_date}`;
@@ -84,6 +85,31 @@ const db = vi.hoisted(() => {
           }),
         };
       },
+      delete: () => ({
+        eq: (column: string, userId: string) => {
+          if (column !== 'user_id') {
+            throw new Error(`Unexpected delete filter ${column}`);
+          }
+          return {
+            eq: async (column2: string, localDate: string) => {
+              if (column2 !== 'local_date') {
+                throw new Error(`Unexpected delete filter ${column2}`);
+              }
+              deletes.push({ user_id: userId, local_date: localDate });
+              await writeGate;
+              if (writeError) return { error: writeError };
+              const remaining = entries.filter(
+                (row) =>
+                  `${row.user_id}:${row.local_date}` !==
+                  `${userId}:${localDate}`
+              );
+              entries.length = 0;
+              entries.push(...remaining);
+              return { error: null };
+            },
+          };
+        },
+      }),
     };
   });
 
@@ -91,6 +117,7 @@ const db = vi.hoisted(() => {
     from,
     entries,
     upserts,
+    deletes,
     setReadError(error: Error | null) {
       readError = error;
     },
@@ -120,6 +147,7 @@ const db = vi.hoisted(() => {
     reset() {
       entries.length = 0;
       upserts.length = 0;
+      deletes.length = 0;
       readError = null;
       writeError = null;
       writeGate = Promise.resolve();
@@ -361,5 +389,74 @@ describe('WeightTracker', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Unable to load weight. Please reload.'
     );
+  });
+
+  it('hides Remove weight when the day has no entry', async () => {
+    renderTracker();
+    await screen.findByText('No weight logged for this day');
+    expect(
+      screen.queryByRole('button', { name: 'Remove weight' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('removes a logged weight immediately without a reload', async () => {
+    db.entries.push(
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-16',
+        weight_grams: 72400,
+      },
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-15',
+        weight_grams: 71800,
+      }
+    );
+    renderTracker();
+
+    expect(await screen.findByText('72.4 kg')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove weight' }));
+
+    expect(
+      await screen.findByText('No weight logged for this day')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Remove weight' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Save weight' })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Weight (kg)')).toHaveValue('');
+    expect(db.deletes).toEqual([
+      { user_id: 'user-1', local_date: '2026-12-16' },
+    ]);
+    expect(db.entries).toEqual([
+      {
+        user_id: 'user-1',
+        local_date: '2026-12-15',
+        weight_grams: 71800,
+      },
+    ]);
+  });
+
+  it('restores the entry and alerts when removal fails', async () => {
+    db.entries.push({
+      user_id: 'user-1',
+      local_date: '2026-12-16',
+      weight_grams: 72400,
+    });
+    renderTracker();
+    expect(await screen.findByText('72.4 kg')).toBeInTheDocument();
+    db.setWriteError(new Error('network down'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove weight' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not remove weight. Try again.'
+    );
+    expect(await screen.findByText('72.4 kg')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Remove weight' })
+    ).toBeInTheDocument();
   });
 });

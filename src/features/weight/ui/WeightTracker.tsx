@@ -6,10 +6,11 @@ import {
   parseWeightKgInput,
   weightEntryOnLocalDate,
 } from '../model';
-import { useSaveWeight, useWeightEntries } from '../api';
+import { useDeleteWeight, useSaveWeight, useWeightEntries } from '../api';
 import './WeightTracker.css';
 
 const SAVE_WEIGHT_ERROR = 'Could not save weight. Try again.';
+const REMOVE_WEIGHT_ERROR = 'Could not remove weight. Try again.';
 
 type WeightTrackerProps = {
   localDate: string;
@@ -19,20 +20,27 @@ type WeightFormProps = {
   savedInput: string;
   hasEntry: boolean;
   saveError: boolean;
-  saving: boolean;
+  removeError: boolean;
+  busy: boolean;
   onSave: (weightGrams: number) => void;
+  onRemove: () => void;
 };
 
 function WeightForm({
   savedInput,
   hasEntry,
   saveError,
-  saving,
+  removeError,
+  busy,
   onSave,
+  onRemove,
 }: WeightFormProps) {
   const [draft, setDraft] = useState(savedInput);
   const [inputError, setInputError] = useState<string | null>(null);
-  const message = inputError ?? (saveError ? SAVE_WEIGHT_ERROR : null);
+  const message =
+    inputError ??
+    (saveError ? SAVE_WEIGHT_ERROR : null) ??
+    (removeError ? REMOVE_WEIGHT_ERROR : null);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -66,9 +74,19 @@ function WeightForm({
           }}
         />
       </div>
-      <button className="weight-tracker__save" type="submit" disabled={saving}>
+      <button className="weight-tracker__save" type="submit" disabled={busy}>
         {hasEntry ? 'Update weight' : 'Save weight'}
       </button>
+      {hasEntry ? (
+        <button
+          className="weight-tracker__remove"
+          type="button"
+          disabled={busy}
+          onClick={onRemove}
+        >
+          Remove weight
+        </button>
+      ) : null}
       {message ? (
         <p className="weight-tracker__error" id="weight-error" role="alert">
           {message}
@@ -79,12 +97,13 @@ function WeightForm({
 }
 
 /**
- * Daily weigh-in card (ARK-52): one stored weight per local calendar day,
- * updated in place when the same date is logged again.
+ * Daily weigh-in card (ARK-52, ARK-53): one stored weight per local calendar
+ * day, updated in place or removed without a page reload.
  */
 export function WeightTracker({ localDate }: WeightTrackerProps) {
   const entries = useWeightEntries();
   const saveWeight = useSaveWeight();
+  const deleteWeight = useDeleteWeight();
 
   const savedEntry =
     entries.data === undefined
@@ -132,12 +151,16 @@ export function WeightTracker({ localDate }: WeightTrackerProps) {
         savedInput={savedInput}
         hasEntry={savedEntry !== undefined}
         saveError={saveWeight.isError}
-        saving={saveWeight.isPending}
+        removeError={deleteWeight.isError}
+        busy={saveWeight.isPending || deleteWeight.isPending}
         onSave={(weightGrams) => {
           saveWeight.mutate({
             localDate,
             weightGrams,
           });
+        }}
+        onRemove={() => {
+          deleteWeight.mutate(localDate);
         }}
       />
     </section>

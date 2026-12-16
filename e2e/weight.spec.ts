@@ -198,6 +198,41 @@ test.describe('Log and update daily weight', () => {
     expect(await countWeightRows(STORY_DAY)).toBe(0);
   });
 
+  test('removes a logged weight without affecting another day', async ({
+    page,
+  }) => {
+    await signInOnWeight(page);
+    await page.getByLabel('Weight (kg)').fill('72.4');
+    await page.getByRole('button', { name: 'Save weight' }).click();
+    await expect(page.getByText('72.4 kg', { exact: true })).toBeVisible();
+
+    await page.getByLabel('Choose date').fill(PREVIOUS_DAY);
+    await page.getByLabel('Weight (kg)').fill('71,8');
+    await page.getByRole('button', { name: 'Save weight' }).click();
+    await expect(page.getByText('71.8 kg', { exact: true })).toBeVisible();
+
+    await page.getByLabel('Choose date').fill(STORY_DAY);
+    await expect(page.getByText('72.4 kg', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Remove weight' }).click();
+
+    await expect(page.getByText('No weight logged for this day')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Remove weight' })
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Save weight' })
+    ).toBeVisible();
+
+    await page.reload();
+    await expect(
+      page.getByRole('heading', { name: 'Weight', exact: true })
+    ).toBeVisible();
+    await expect(page.getByText('No weight logged for this day')).toBeVisible();
+
+    await page.getByLabel('Choose date').fill(PREVIOUS_DAY);
+    await expect(page.getByText('71.8 kg', { exact: true })).toBeVisible();
+  });
+
   test('signed-out /weight redirects through sign-in and returns after signing in', async ({
     page,
   }) => {

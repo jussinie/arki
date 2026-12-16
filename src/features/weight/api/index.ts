@@ -94,6 +94,29 @@ export function useWeightEntries() {
   });
 }
 
+export async function deleteWeightEntry(
+  localDate: string,
+  userId: string,
+  client: WeightSupabaseClient = supabase
+): Promise<void> {
+  const { error } = await client
+    .from('weight_entries')
+    .delete()
+    .eq('user_id', userId)
+    .eq('local_date', localDate);
+
+  if (error) {
+    throw error;
+  }
+}
+
+function removeWeightEntryRow(
+  rows: readonly WeightEntry[],
+  localDate: string
+): WeightEntry[] {
+  return rows.filter((row) => row.localDate !== localDate);
+}
+
 export function useSaveWeight() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -133,6 +156,48 @@ export function useSaveWeight() {
         weightEntriesKey(userId),
         (rows = []) => upsertWeightEntryRow(rows, saved)
       );
+    },
+  });
+}
+
+export function useDeleteWeight() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    scope: { id: 'weight-entry' },
+    mutationFn: async (localDate: string) => {
+      const userId = await requireUserId();
+      await deleteWeightEntry(localDate, userId);
+      return { userId, localDate };
+    },
+    onMutate: async (localDate) => {
+      const userId = await requireUserId();
+      const queryKey = weightEntriesKey(userId);
+      await queryClient.cancelQueries({ queryKey });
+      const previous =
+        queryClient.getQueryData<readonly WeightEntry[]>(queryKey);
+      queryClient.setQueryData<readonly WeightEntry[]>(queryKey, (rows = []) =>
+        removeWeightEntryRow(rows, localDate)
+      );
+      return { previous, userId };
+    },
+    onError: (_error, _localDate, context) => {
+      if (!context) {
+        return;
+      }
+      const queryKey = weightEntriesKey(context.userId);
+      if (context.previous === undefined) {
+        queryClient.removeQueries({ queryKey });
+        return;
+      }
+      queryClient.setQueryData(queryKey, context.previous);
+    },
+    onSettled: (_data, _error, _localDate, context) => {
+      if (!context) {
+        return;
+      }
+      void queryClient.invalidateQueries({
+        queryKey: weightEntriesKey(context.userId),
+      });
     },
   });
 }

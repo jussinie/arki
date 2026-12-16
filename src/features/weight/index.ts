@@ -9,5 +9,5 @@ export {
   parseWeightKgInput,
   weightEntryOnLocalDate,
 } from './model';
-export { useSaveWeight, useWeightEntries } from './api';
+export { useDeleteWeight, useSaveWeight, useWeightEntries } from './api';
 export { WeightTracker } from './ui';
