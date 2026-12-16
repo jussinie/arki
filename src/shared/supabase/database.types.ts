@@ -81,6 +81,28 @@ export type Database = {
         };
         Relationships: [];
       };
+      weight_entries: {
+        Row: {
+          local_date: string;
+          logged_at: string;
+          user_id: string;
+          weight_grams: number;
+        };
+        ComputedFields: never;
+        Insert: {
+          local_date: string;
+          logged_at?: string;
+          user_id?: string;
+          weight_grams: number;
+        };
+        Update: {
+          local_date?: string;
+          logged_at?: string;
+          user_id?: string;
+          weight_grams?: number;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
