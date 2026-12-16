@@ -64,3 +64,12 @@ export function formatWeightInputKg(weightGrams: number): string {
   const digits = String(remainder).padStart(3, '0').replace(/0+$/, '');
   return `${whole}.${digits}`;
 }
+
+export type { WeightTrendPoint } from './trend';
+export {
+  DEFAULT_TREND_WINDOW_DAYS,
+  computePeriodTrendChangeGrams,
+  computeWeightTrend,
+  filterTrendByWindow,
+  formatWeightDeltaKg,
+} from './trend';
