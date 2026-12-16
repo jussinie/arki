@@ -18,6 +18,10 @@ describe('TabBar', () => {
       'href',
       '/food'
     );
+    expect(screen.getByRole('link', { name: 'Weight' })).toHaveAttribute(
+      'href',
+      '/weight'
+    );
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
       'href',
       '/settings'
@@ -35,6 +39,9 @@ describe('TabBar', () => {
       'aria-current'
     );
     expect(screen.getByRole('link', { name: 'Settings' })).not.toHaveAttribute(
+      'aria-current'
+    );
+    expect(screen.getByRole('link', { name: 'Weight' })).not.toHaveAttribute(
       'aria-current'
     );
   });

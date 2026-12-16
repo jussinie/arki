@@ -29,8 +29,72 @@ const db = vi.hoisted(() => {
     goal_ml: number;
     single_day: boolean;
   }> = [];
+  const weightRows: Array<{
+    user_id: string;
+    local_date: string;
+    weight_grams: number;
+  }> = [];
+  const weightUpserts: Array<{
+    user_id: string;
+    local_date: string;
+    weight_grams: number;
+  }> = [];
 
   const from = vi.fn((table: string) => {
+    if (table === 'weight_entries') {
+      return {
+        select: (columns: string) => {
+          if (columns !== 'local_date, weight_grams') {
+            throw new Error(`Unexpected columns ${columns}`);
+          }
+          return {
+            order: async () => ({
+              data: [...weightRows]
+                .sort((a, b) => a.local_date.localeCompare(b.local_date))
+                .map(({ local_date, weight_grams }) => ({
+                  local_date,
+                  weight_grams,
+                })),
+              error: null,
+            }),
+          };
+        },
+        upsert: (
+          payload: {
+            user_id: string;
+            local_date: string;
+            weight_grams: number;
+          },
+          _options?: { onConflict?: string }
+        ) => {
+          weightUpserts.push({ ...payload });
+          return {
+            select: () => ({
+              single: async () => {
+                const existing = weightRows.find(
+                  (row) =>
+                    row.user_id === payload.user_id &&
+                    row.local_date === payload.local_date
+                );
+                if (existing) {
+                  existing.weight_grams = payload.weight_grams;
+                } else {
+                  weightRows.push({ ...payload });
+                }
+                return {
+                  data: {
+                    local_date: payload.local_date,
+                    weight_grams: payload.weight_grams,
+                  },
+                  error: null,
+                };
+              },
+            }),
+          };
+        },
+      };
+    }
+
     if (table === 'water_goals') {
       return {
         select: (columns: string) => {
@@ -139,11 +203,21 @@ const db = vi.hoisted(() => {
         single_day: singleDay,
       });
     },
+    seedWeight(localDate: string, weightGrams: number) {
+      weightRows.push({
+        user_id: 'synthetic-user',
+        local_date: localDate,
+        weight_grams: weightGrams,
+      });
+    },
     goalUpserts,
+    weightUpserts,
     reset() {
       rows.length = 0;
       goalRows.length = 0;
       goalUpserts.length = 0;
+      weightRows.length = 0;
+      weightUpserts.length = 0;
       from.mockClear();
     },
   };
@@ -669,6 +743,9 @@ describe('app navigation', () => {
     expect(screen.getByRole('link', { name: 'Settings' })).not.toHaveAttribute(
       'aria-current'
     );
+    expect(screen.getByRole('link', { name: 'Weight' })).not.toHaveAttribute(
+      'aria-current'
+    );
   });
 
   it('switches to the Food stub page and back to the Water view', async () => {
@@ -696,6 +773,42 @@ describe('app navigation', () => {
       await screen.findByRole('heading', { name: 'Today' })
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe('/');
+  });
+
+  it('renders the Weight tab with the daily weigh-in form from the /weight path', async () => {
+    window.history.replaceState(null, '', '/weight');
+    render(<App localDate="2026-12-16" />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Weight' })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Choose date')).toHaveValue('2026-12-16');
+    expect(
+      await screen.findByText('No weight logged for this day')
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Weight (kg)')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Save weight' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Weight' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+    expect(
+      screen.queryByRole('heading', { name: 'Today' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows a stored weight on the Weight tab', async () => {
+    db.seedWeight('2026-12-16', 72400);
+    window.history.replaceState(null, '', '/weight');
+    render(<App localDate="2026-12-16" />);
+
+    expect(await screen.findByText('72.4 kg')).toBeInTheDocument();
+    expect(screen.getByLabelText('Weight (kg)')).toHaveValue('72.4');
+    expect(
+      screen.getByRole('button', { name: 'Update weight' })
+    ).toBeInTheDocument();
   });
 
   it('renders the Settings page with the water goal editor from the /settings path', async () => {
@@ -829,6 +942,21 @@ describe('app navigation', () => {
     expect(window.location.pathname).toBe('/settings');
   });
 
+  it('sends an already signed-in user from a Weight redirect to the Weight tab', async () => {
+    window.history.replaceState(null, '', '/sign-in?redirect=%2Fweight');
+    render(<App localDate="2026-12-16" />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Weight' })
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/weight');
+    expect(window.location.search).toBe('');
+    expect(screen.getByRole('link', { name: 'Weight' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+  });
+
   it('sends an already signed-in user from a Food redirect to the Food stub', async () => {
     window.history.replaceState(null, '', '/sign-in?redirect=%2Ffood');
     render(<App localDate="2026-11-20" />);
@@ -842,6 +970,38 @@ describe('app navigation', () => {
       'aria-current',
       'page'
     );
+  });
+
+  it('bounces signed-out /weight deep links to /sign-in and returns after sign-in', async () => {
+    window.history.replaceState(null, '', '/weight');
+    auth.getSession.mockResolvedValue({
+      data: { session: null },
+      error: null,
+    });
+    auth.signInWithPassword.mockResolvedValue({ data: { user }, error: null });
+    render(<App localDate="2026-12-16" />);
+
+    await screen.findByRole('heading', { level: 2, name: 'Sign in' });
+    expect(window.location.search).toBe('?redirect=%2Fweight');
+
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: user.email },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'synthetic-password' },
+    });
+    fireEvent.submit(screen.getByRole('form', { name: 'Sign in' }));
+
+    auth.getSession.mockResolvedValue({
+      data: { session: { user } },
+      error: null,
+    });
+
+    expect(
+      await screen.findByRole('heading', { name: 'Weight' })
+    ).toBeInTheDocument();
+    expect(await screen.findByLabelText('Weight (kg)')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/weight');
   });
 
   it('sends an already signed-in user from a Settings redirect to the Settings stub', async () => {
@@ -908,7 +1068,14 @@ describe('app navigation', () => {
   });
 
   it('does not treat lookalike paths as the Food or Settings tabs', async () => {
-    for (const path of ['/foodie', '/FOOD', '/food-log', '/settingsx']) {
+    for (const path of [
+      '/foodie',
+      '/FOOD',
+      '/food-log',
+      '/settingsx',
+      '/weighty',
+      '/WEIGHT',
+    ]) {
       window.history.replaceState(null, '', path);
       const { unmount } = render(<App localDate="2026-11-20" />);
 

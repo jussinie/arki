@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react';
 import type { AppTab } from './routing';
-import { FOOD_PATH, SETTINGS_PATH, TODAY_PATH } from './routing';
+import { FOOD_PATH, SETTINGS_PATH, TODAY_PATH, WEIGHT_PATH } from './routing';
 import './TabBar.css';
 
 type TabBarProps = {
@@ -11,6 +11,7 @@ type TabBarProps = {
 const TABS: ReadonlyArray<{ id: AppTab; label: string; path: string }> = [
   { id: 'water', label: 'Water', path: TODAY_PATH },
   { id: 'food', label: 'Food', path: FOOD_PATH },
+  { id: 'weight', label: 'Weight', path: WEIGHT_PATH },
   { id: 'settings', label: 'Settings', path: SETTINGS_PATH },
 ];
 
