@@ -60,7 +60,7 @@ credentials from `supabase status` unless `VITE_SUPABASE_URL` and
 GitHub Actions (`.github/workflows/ci.yml`) runs a two-tier pipeline:
 
 1. **`ci` (verification gate)** — on every pull request and every push to `main`. Formatting, lint, typecheck, boundary tests, unit tests, local Supabase, generated-type drift, RLS/RPC tests, and Playwright Chromium E2E must all pass.
-2. **`deploy` (staging delivery)** — only after a green `ci` job on a push to `main`. Pushes migrations to the staging Supabase project, builds the SPA with staging public env vars, and deploys `dist/` to Cloudflare Pages.
+2. **`deploy` (production delivery)** — only after a green `ci` job on a push to `main`. Links the Arki Supabase project, pushes migrations with `supabase db push --remote`, builds the SPA with the project's public env vars, and deploys `dist/` to the Cloudflare Pages production branch. Local development and CI use the Dockerized Supabase CLI and never touch the cloud project.
 
 Dependabot (`.github/dependabot.yml`) opens weekly update PRs for `npm` and `github-actions`.
 
@@ -68,16 +68,22 @@ Dependabot (`.github/dependabot.yml`) opens weekly update PRs for `npm` and `git
 
 Configure these under repository **Settings → Secrets and variables → Actions** before the first deploy from `main`:
 
-| Secret                          | Purpose                                                    |
-| ------------------------------- | ---------------------------------------------------------- |
-| `VITE_SUPABASE_URL`             | Staging Supabase project URL                               |
-| `VITE_SUPABASE_ANON_KEY`        | Staging Supabase public anon key                           |
-| `SUPABASE_PROJECT_ID`           | Staging Supabase project ref (for `supabase db push`)      |
-| `SUPABASE_ACCESS_TOKEN`         | Supabase access token for CLI migration push               |
-| `SUPABASE_DB_PASSWORD`          | Staging database password for `supabase db push`           |
-| `CLOUDFLARE_API_TOKEN`          | Cloudflare API token with Pages edit permission            |
-| `CLOUDFLARE_ACCOUNT_ID`         | Cloudflare account ID                                      |
-| `CLOUDFLARE_PAGES_PROJECT_NAME` | Target Cloudflare Pages project name (e.g. `arki-staging`) |
+| Secret                          | Purpose                                                |
+| ------------------------------- | ------------------------------------------------------ |
+| `VITE_SUPABASE_URL`             | Arki Supabase project URL                              |
+| `VITE_SUPABASE_ANON_KEY`        | Arki Supabase public anon key                          |
+| `SUPABASE_PROJECT_ID`           | Arki Supabase project ref (for `supabase link`)        |
+| `SUPABASE_ACCESS_TOKEN`         | Supabase personal access token for CLI migration push  |
+| `SUPABASE_DB_PASSWORD`          | Arki database password for `supabase db push`          |
+| `CLOUDFLARE_API_TOKEN`          | Cloudflare API token with Pages edit permission        |
+| `CLOUDFLARE_ACCOUNT_ID`         | Cloudflare account ID                                  |
+| `CLOUDFLARE_PAGES_PROJECT_NAME` | Cloudflare Pages production project name (e.g. `arki`) |
+
+The deploy job fails fast if any of these are missing. The Cloudflare Pages project's production branch must be `main`, because the job deploys with `--branch=main`.
+
+### Supabase Auth URL configuration
+
+In the Supabase dashboard (**Authentication → URL Configuration**), set **Site URL** to the Cloudflare Pages production domain and add the same domain to **Redirect URLs**. Otherwise sign-in links redirect to the default `localhost` URL.
 
 ### Repository settings
 
