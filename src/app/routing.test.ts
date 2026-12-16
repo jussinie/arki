@@ -5,6 +5,7 @@ import {
   SETTINGS_PATH,
   SIGN_IN_PATH,
   TODAY_PATH,
+  WEIGHT_PATH,
   buildSignInUrl,
   getGuardRedirect,
   resolveAppTab,
@@ -23,6 +24,7 @@ describe('sanitizeReturnPath', () => {
       '/days/2026-11-19#water'
     );
     expect(sanitizeReturnPath('/food')).toBe('/food');
+    expect(sanitizeReturnPath('/weight')).toBe('/weight');
     expect(sanitizeReturnPath('/settings')).toBe('/settings');
     expect(sanitizeReturnPath('/food/log?tab=recent#top')).toBe(
       '/food/log?tab=recent#top'
@@ -134,6 +136,7 @@ describe('buildSignInUrl', () => {
       '/sign-in?redirect=%2Fdays%2F2026-11-19%23water'
     );
     expect(buildSignInUrl('/food')).toBe('/sign-in?redirect=%2Ffood');
+    expect(buildSignInUrl('/weight')).toBe('/sign-in?redirect=%2Fweight');
     expect(buildSignInUrl('/settings')).toBe('/sign-in?redirect=%2Fsettings');
   });
 });
@@ -144,6 +147,7 @@ describe('resolvePostSignInPath', () => {
       resolvePostSignInPath('?redirect=%2Fdays%2F2026-11-19%3Ftab%3Dwater')
     ).toBe('/days/2026-11-19?tab=water');
     expect(resolvePostSignInPath('?redirect=%2Ffood')).toBe('/food');
+    expect(resolvePostSignInPath('?redirect=%2Fweight')).toBe('/weight');
     expect(resolvePostSignInPath('?redirect=%2Fsettings')).toBe('/settings');
   });
 
@@ -234,6 +238,16 @@ describe('getGuardRedirect', () => {
       )
     ).toBe('/settings');
     expect(
+      getGuardRedirect(
+        {
+          pathname: '/sign-in',
+          search: '?redirect=%2Fweight',
+          hash: '',
+        },
+        true
+      )
+    ).toBe('/weight');
+    expect(
       getGuardRedirect({ pathname: '/sign-in', search: '', hash: '' }, true)
     ).toBe('/');
     expect(
@@ -285,6 +299,9 @@ describe('getGuardRedirect', () => {
     expect(
       getGuardRedirect({ pathname: '/settings', search: '', hash: '' }, true)
     ).toBeNull();
+    expect(
+      getGuardRedirect({ pathname: '/weight', search: '', hash: '' }, true)
+    ).toBeNull();
   });
 
   it('redirects signed-out users on Food and Settings tabs with a safe return path', () => {
@@ -294,6 +311,9 @@ describe('getGuardRedirect', () => {
     expect(
       getGuardRedirect({ pathname: '/settings', search: '', hash: '' }, false)
     ).toBe('/sign-in?redirect=%2Fsettings');
+    expect(
+      getGuardRedirect({ pathname: '/weight', search: '', hash: '' }, false)
+    ).toBe('/sign-in?redirect=%2Fweight');
     expect(
       getGuardRedirect(
         { pathname: '/food', search: '?preview=1', hash: '#top' },
@@ -308,6 +328,7 @@ describe('app tab paths', () => {
     expect(TODAY_PATH).toBe('/');
     expect(FOOD_PATH).toBe('/food');
     expect(SETTINGS_PATH).toBe('/settings');
+    expect(WEIGHT_PATH).toBe('/weight');
   });
 });
 
@@ -328,6 +349,11 @@ describe('resolveAppTab', () => {
     expect(resolveAppTab('/settings/profile')).toBe('settings');
   });
 
+  it('maps /weight and nested weight paths to the weight tab', () => {
+    expect(resolveAppTab('/weight')).toBe('weight');
+    expect(resolveAppTab('/weight/2026-12-16')).toBe('weight');
+  });
+
   it('falls back to the water tab for unknown paths', () => {
     expect(resolveAppTab('/library')).toBe('water');
     expect(resolveAppTab('/recipes/123')).toBe('water');
@@ -340,6 +366,9 @@ describe('resolveAppTab', () => {
     expect(resolveAppTab('/settingsx')).toBe('water');
     expect(resolveAppTab('/settings-old')).toBe('water');
     expect(resolveAppTab('/sign-in')).toBe('water');
+    expect(resolveAppTab('/weighty')).toBe('water');
+    expect(resolveAppTab('/weight-log')).toBe('water');
+    expect(resolveAppTab('/WEIGHT')).toBe('water');
   });
 
   it('maps a path to Food or Settings only when it is that tab or a nested path', () => {
@@ -354,6 +383,11 @@ describe('resolveAppTab', () => {
           pathname.startsWith(`${SETTINGS_PATH}/`)
         ) {
           expect(tab).toBe('settings');
+        } else if (
+          pathname === WEIGHT_PATH ||
+          pathname.startsWith(`${WEIGHT_PATH}/`)
+        ) {
+          expect(tab).toBe('weight');
         } else {
           expect(tab).toBe('water');
         }

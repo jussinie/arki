@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SignInPage, useCurrentSession, useSignOut } from '../features/session';
 import { WaterTracker } from '../features/water';
+import { WeightTracker } from '../features/weight';
 import { formatDisplayDate, getTodayLocalDate } from '../shared/date';
 import { DateNavigator } from './DateNavigator';
 import { SettingsPage } from './SettingsPage';
@@ -117,6 +118,20 @@ function SessionView({
         <WorkInProgressPage title="Food" />
       ) : tab === 'settings' ? (
         <SettingsPage today={today} />
+      ) : tab === 'weight' ? (
+        <main className="weight">
+          <h2>Weight</h2>
+          <DateNavigator
+            value={localDate}
+            today={today}
+            onChange={onDateChange}
+          />
+          <WeightTracker
+            localDate={localDate}
+            today={today}
+            onSelectDate={onDateChange}
+          />
+        </main>
       ) : (
         <main className="today">
           <h2>

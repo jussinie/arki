@@ -1,6 +1,7 @@
 export const TODAY_PATH = '/';
 export const SIGN_IN_PATH = '/sign-in';
 export const FOOD_PATH = '/food';
+export const WEIGHT_PATH = '/weight';
 export const SETTINGS_PATH = '/settings';
 export const REDIRECT_QUERY_PARAM = 'redirect';
 
@@ -98,7 +99,7 @@ export function getGuardRedirect(
   return null;
 }
 
-export type AppTab = 'water' | 'food' | 'settings';
+export type AppTab = 'water' | 'food' | 'weight' | 'settings';
 
 /**
  * Maps a pathname to the bottom-navigation tab. Unknown paths — including
@@ -108,6 +109,9 @@ export type AppTab = 'water' | 'food' | 'settings';
 export function resolveAppTab(pathname: string): AppTab {
   if (matchesPathOrNested(pathname, FOOD_PATH)) {
     return 'food';
+  }
+  if (matchesPathOrNested(pathname, WEIGHT_PATH)) {
+    return 'weight';
   }
   if (matchesPathOrNested(pathname, SETTINGS_PATH)) {
     return 'settings';
